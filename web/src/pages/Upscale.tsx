@@ -210,6 +210,11 @@ export function UpscalePage({
         kind: "file",
         title: "选择要超分的图像或视频",
         filters: [
+          {
+            label: "图像 / 视频",
+            pattern:
+              "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.tif;*.tiff;*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v",
+          },
           { label: "图像", pattern: "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.tif;*.tiff" },
           { label: "视频", pattern: "*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v" },
         ],

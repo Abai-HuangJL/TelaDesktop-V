@@ -56,6 +56,9 @@
 > cwd 判定）。修复：`_rule_upscale` 新增 `_upscale_resolved()`，裸名先查模型目录条目、再按
 > `upscale_models/` 与 `vae/` 解析；`Upscale.tsx` 的模型 / VAE 选项改为绝对路径，并在目录加载后把
 > 旧草稿里的裸文件名自动提升。新增回归测试 `test_upscale_bare_model_and_vae_names_resolve_via_catalog`。
+> 同版本再次重打包：超分源文件选择框的第一个过滤器从「图像」改为合并的「图像 / 视频」（原生对话框
+> 默认只启用第一项，原先默认只看得到图片）；安装包 24,164,246 B，SHA256
+> `2FE499329C4FF7BB779A59B4EE1774B43EDE3875B49E92AC8855723630ACFDB8`。
 >
 > **真机验收（2026-12-27，tela 0.6.1 + RelayVSR x2 + x2 VAE，RTX 5090）**：用应用自己的
 > `prepare_spec` / `validate_spec`（0 block）/ `build_upscale_args` 构建命令并在真实引擎上跑通——
