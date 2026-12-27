@@ -45,8 +45,13 @@
 > `test_modelplan.py` / `test_estimate.py`、`test_pathalias.py`）。`pytest`（全量）**1593 passed**
 > （首跑曾有一次 `test_downloads_start_and_complete` 的文件系统偶发失败，单独重跑与二次全量均通过）；
 > `tsc --noEmit` 0 error；`vite build` 通过（`index-v6112hdR.js` 1,007.40 kB / `index-B1QF8wK5.css`
-> 138.51 kB）。真机验收待父会话在 tela 0.6.1 + RelayVSR x2/x4 + VAE 上执行
-> （SeedVR2 无权重，仅按 CLI / 文档实现）。
+> 138.51 kB）；`python -m app.main --smoke-test` 通过（`version 0.20.0`）。
+>
+> **真机验收（2026-12-27，tela 0.6.1 + RelayVSR x2 + x2 VAE，RTX 5090）**：用应用自己的
+> `prepare_spec` / `validate_spec`（0 block）/ `build_upscale_args` 构建命令并在真实引擎上跑通——
+> 图像 1400×400 → **2800×800 PNG**；视频 320×180 / 24 fps / 6 帧 / AAC → **640×360 / 24 fps / 6 帧 /
+> AAC 时长 0.25 s**（音轨保留）。SeedVR2 无权重，仅按 CLI / 文档实现，未真机验收。未运行
+> `build.ps1` 打包与 NSIS。
 >
 > 文件：`app/spec.py`、`app/command.py`、`app/runner.py`、`app/validate.py`、`app/engine.py`、
 > `app/models.py`、`app/manifest.py`、`app/modelplan.py`、`app/estimate.py`、`app/pathalias.py`、
