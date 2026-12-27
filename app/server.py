@@ -4583,6 +4583,8 @@ def _spec_asset_paths(spec: dict[str, Any]) -> list[str]:
         values.append(audio.get("path"))
     inpaint = spec.get("inpaint") or {}
     values.extend([inpaint.get("canvas"), inpaint.get("mask")])
+    upscale = spec.get("upscale") or {}
+    values.extend([upscale.get("source"), upscale.get("model"), upscale.get("vae")])
     out = spec.get("output") or {}
     values.append(out.get("dir"))
     return [str(value) for value in values if str(value or "").strip()]

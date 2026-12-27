@@ -14,6 +14,7 @@ import pytest
 
 from app import pathalias
 from app.command import default_output_path
+from app.spec import prepare_spec
 
 JOB_ID = "20260101-120000-abcd1234"
 
@@ -367,3 +368,23 @@ def test_default_output_path_uses_the_fallback_directory() -> None:
     assert default_output_path(spec, fallback_dir="C:/Users/x/tela-output") == str(
         Path("D:/renders") / "i2v_42.mp4"
     )
+
+
+def test_engine_paths_includes_upscale_source(tmp_path: Path) -> None:
+    source = _media(tmp_path / "素材" / "源 视频.mp4")
+    spec = {"mode": "upscale", "upscale": {"source": str(source), "model": "D:/m/up.safetensors"}}
+    assert str(source) in pathalias.engine_paths(spec)
+
+
+def test_plan_aliases_upscale_source(tmp_path: Path) -> None:
+    source = _media(tmp_path / "素材" / "源 图.png")
+    spec = prepare_spec(
+        {
+            "mode": "upscale",
+            "upscale": {"source": str(source), "model": str(tmp_path / "up.safetensors")},
+            "output": {"dir": str(tmp_path / "out"), "name": "a.png"},
+        }
+    )[0]
+    alias = pathalias.plan(spec, job_id="job1", destination=str(tmp_path / "out" / "a.png"), root=tmp_path / "alias")
+    assert alias is not None
+    assert alias.spec["upscale"]["source"] != str(source)

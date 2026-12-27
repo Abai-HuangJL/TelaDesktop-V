@@ -200,6 +200,8 @@ def engine_paths(spec: dict[str, Any]) -> list[str]:
     inpaint = spec.get("inpaint") or {}
     paths.append(str(inpaint.get("canvas") or ""))
     paths.append(str(inpaint.get("mask") or ""))
+    upscale = spec.get("upscale") or {}
+    paths.append(str(upscale.get("source") or ""))
     return [item for item in paths if item]
 
 
@@ -411,6 +413,9 @@ def plan(
         for key in ("canvas", "mask"):
             if inpaint.get(key):
                 inpaint[key] = alias.alias(str(inpaint[key]))
+        upscale = rewritten.get("upscale") or {}
+        if upscale.get("source"):
+            upscale["source"] = alias.alias(str(upscale["source"]))
         alias.spec = rewritten
         alias.output = alias.alias_output(destination)
     except AliasError:
