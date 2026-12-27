@@ -15,7 +15,7 @@ param(
     [switch]$NoInstaller,
     [switch]$KeepApp,
     [switch]$Clean,
-    [string]$Version = "0.19.1",
+    [string]$Version = "0.20.0",
     [string]$EngineDir = ""
 )
 

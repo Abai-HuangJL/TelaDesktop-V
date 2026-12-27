@@ -134,7 +134,7 @@ Hugging Face 缓存回退查找，但仍建议把固定名文件放在主模型�
   帧数由时长推导后吸附到 `17k+5` 网格（30 秒 → 736 帧）。长视频还会预置
   窗口 `141 / overlap 39 / warmup:4:5`，否则 736 帧放不进一个窗口。
 - **校验**：底部条实时显示阻断、警告、提示数量；「校验详情」列出每条规则号、定位字段与
-  一键修复。36 条硬约束（含 SelfLift V33 / 局部重绘 V34 / Ideogram V36）的阻断与警告都能定位到具体控件。
+  一键修复。37 条硬约束（含 SelfLift V33 / 局部重绘 V34 / Ideogram V36 / 超分 V37）的阻断与警告都能定位到具体控件。
 - **命令预览**：与 `tela` CLI 一致的 argv、展示串、PowerShell 与批处理片段，可复制、可导出。
 - **草稿**：改动后 1.2 秒自动保存到 `config\specs\<id>.json`；支持另存为与删除。
 
@@ -187,7 +187,7 @@ RefMod 有独立的三步构建器（见下方「RefMod」）；局部重绘 / F
 ## 故事板
 
 「工具」页（`#/tools`）是真实页面：卡片列表里**故事板**、**提示词助手**、
-**RefMod 构建**、**配音**与**局部重绘 · FaceFix**都可用。点故事板卡片的「打开工具」进入
+**RefMod 构建**、**配音**、**局部重绘 · FaceFix**与**图像 / 视频超分**都可用。点故事板卡片的「打开工具」进入
 故事板入口页（`#/tools/storyboard`），在这里选择「新建故事板」（`#/tools/storyboard/new`）
 或「最近的故事板」（`#/tools/storyboard/recent`）；最近列表里的条目进入编辑器
 （`#/tools/storyboard/<id>`）。
@@ -436,6 +436,36 @@ copies（1–10），「清空」等于不挂载。Viggle Remake 可以直接用
 - **中文路径**：0.5.22 真机校准中，中文画布 / 遮罩 / 输出目录均可用；应用仍会为含非 ASCII
   路径的任务建纯 ASCII 工作区兜底。导出的 `.ps1` / `.bat` **不含这层别名**，在应用外直接
   跑 tela 仍可能失败（见「已知限制」）。
+
+## 图像 / 视频超分
+
+工具页的「图像 / 视频超分」卡片进入 `#/tools/upscale`（工具页第 6 张卡）。它是独立整页，
+`upscale` 是**隐藏模式**：不在工作台模式选择器里，只由本页或任务产物 / 作品库的「超分」按钮创建。
+页面把参数自动保存为草稿 `upscale`；也支持 `#/tools/upscale?source=<路径>` 深链直接带入源文件。
+
+- **入口**：任务详情产物行 / 作品库详情的「超分」按钮，点开会带上 `?source=` 跳到这里；
+  工具页卡片进空态后先选源（「选择」原生文件框或「从作品库选」）。
+- **源**：一张图片或一段视频。**视频保留帧率与音轨**，输出 `.mp4`；图片输出 `.png`。
+  输出名后缀必须与源类型一致，否则 `V37_VIDEO_OUTPUT` 阻断。视频源不进入采样栈。
+- **模型**：默认 **RelayVSR x2**（`upscale_models/`）；可选 RelayVSR x4 或 SeedVR2 3B / 7B。
+  模型在「模型资产 → 下载中心 → 超分模型」按需下载，清单 7 个条目全部可选、不属任何推荐包。
+  RelayVSR x2 / x4 的倍率必须与模型名里的倍率一致（`V37_SCALE`）；`noise` 只用于 SeedVR2
+  （RelayVSR 带 `noise` 会被 `V37_NOISE` 拦）。
+- **引擎**：`--upscaler` 需要 tela **0.5.19+**（`capabilities.upscaler`，探测缓存
+  `CAPABILITY_PROBE_VERSION=6`）；更旧或能力为 false 时 `V37_ENGINE` 阻断并给「打开引擎设置」。
+- **参数**：放大倍率（0.5–8，默认 2）、可选 VAE、量化（留空自动 / `int8` / `bf16`）、
+  `detail`、`color-fix`（`off` / `lab` / `wavelet` / `adain`）、`noise`、`seed`，以及
+  `tile` / `tile-overlap` / `batch` / `overlap` / `interval`。
+- **`--upscaler` 的 token 语法**：`<模型路径>[:x<倍率>][:vae=<path>][:quant=int8|bf16][:detail=..][:color-fix=..][:tile=..][:tile-overlap=..][:batch=..][:overlap=..][:interval=..][:noise=..][:seed=..]`；
+  模型以绝对路径传入。
+- **命令**：`render -i <source> --upscaler <token> -o <out>`，另可选 `--seed` / `--crf` /
+  `--pix-fmt` / `--metadata none` / `--name`。
+  **不会发** `--checkpoint`、提示词、参考 / 音频、`--width` / `--height` / `--size`、
+  `--frames`、采样器与 `--preview`——超分不加载采样栈；`prepare_spec` 会清掉这些残留字段，
+  图像源固定 `frames=1`、视频源 `frames=0`，不写几何尺寸，`metadata=none`，也没有采样预览。
+- **校验**：规则 37（`V37_*`）覆盖缺源 / 源类型 / 模型缺失或类型 / 倍率 / VAE / 量化 / noise /
+  输出扩展名 / 引擎门 / 冲突；`V37_CONFLICT` 拦与 `latentUpscale` / `model.checkpoint` /
+  `dub.source` / `audio` 等字段同时使用。
 
 ## 提示词助手
 

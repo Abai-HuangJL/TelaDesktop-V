@@ -16,6 +16,53 @@
 
 ---
 
+## 0.20.0 图像 / 视频超分（2026-12-27）
+
+> 新增独立超分能力：隐藏模式 `upscale`（`MODE_META` 标签「图像/视频超分」、`inputs`/`requires`
+> 为 `upscaleSource`、`hidden: true`，不进入工作台模式选择器）；`prepare_spec` 清掉 H3 字段
+> （图像源固定 `frames=1`、视频源 `frames=0`，不写几何尺寸、`metadata=none`、无采样预览）。
+> `app/command.py` 新增 `build_upscale_args()` / `_upscale_token()`：只发
+> `render -i <source> --upscaler <model>[:x<scale>][:vae=<path>][:quant=int8|bf16][:detail=..][:color-fix=..][:tile=..][:tile-overlap=..][:batch=..][:overlap=..][:interval=..][:noise=..][:seed=..] -o <out>`
+> 及可选 `--seed` / `--crf` / `--pix-fmt` / `--metadata none` / `--name`；绝不发 checkpoint /
+> 提示词 / 参考 / 音频 / 宽高 / 帧数 / 采样器 / `--preview`。`app/validate.py` 新增规则 37
+> （`V37_SOURCE_REQUIRED` / `_SOURCE_KIND` / `_SOURCE_MISSING` / `_MODEL_REQUIRED` / `_MODEL_KIND` /
+> `_MODEL_MISSING` / `_SCALE` / `_VAE` / `_QUANT` / `_NOISE` / `_VIDEO_OUTPUT` / `_ENGINE`（0.5.19+）/
+> `_CONFLICT`）；`app/engine.py` 新增 `capabilities.upscaler`（`CAPABILITY_PROBE_VERSION=6`，0.5.19+）。
+> 模型角色 `upscale`（`upscale_models/`，标签「超分模型」）+ 清单 7 个条目
+> （`upscale-relayvsr-x2/x4`、`-vae-x2/x4`、`upscale-seedvr2-3b`、`-7b-sharp`、`-vae`，全部
+> `optional`、`packs` 为空），默认 RelayVSR x2；`app/modelplan.py` / `estimate.py` 支持超分；
+> 路径白名单放行超分模型。前端 `web/src/pages/Upscale.tsx`（`#/tools/upscale`，`?source=` 深链 +
+> `upscaleHash()`）、任务产物行与作品库详情的「超分」按钮、工具页第 6 张卡、Sidebar 高亮、资产
+> 角色标签「超分模型」。
+>
+> 用法：工具页「图像 / 视频超分」进入 `#/tools/upscale`（或任务产物 / 作品库详情点「超分」）；
+> 选图像或视频源 → 选超分模型（默认 RelayVSR x2）→ 倍率 / 可选 VAE / 量化 / noise / seed 等 →
+> 「开始超分」。视频保留帧率与音轨，输出 `.mp4`；图像输出 `.png`。模型在
+> 「模型资产 → 下载中心 → 超分模型」按需下载（7 个可选条目）；引擎需 tela 0.5.19+。
+>
+> 测试：`tests/` 新增 upscale 用例（`test_spec.py`、`test_command.py`、`test_runner.py`、
+> `test_validate.py`（含 parametrize）、`test_engine.py`、`test_models.py` / `test_manifest.py` /
+> `test_modelplan.py` / `test_estimate.py`、`test_pathalias.py`）。`pytest`（全量）**1593 passed**
+> （首跑曾有一次 `test_downloads_start_and_complete` 的文件系统偶发失败，单独重跑与二次全量均通过）；
+> `tsc --noEmit` 0 error；`vite build` 通过（`index-v6112hdR.js` 1,007.40 kB / `index-B1QF8wK5.css`
+> 138.51 kB）。真机验收待父会话在 tela 0.6.1 + RelayVSR x2/x4 + VAE 上执行
+> （SeedVR2 无权重，仅按 CLI / 文档实现）。
+>
+> 文件：`app/spec.py`、`app/command.py`、`app/runner.py`、`app/validate.py`、`app/engine.py`、
+> `app/models.py`、`app/manifest.py`、`app/modelplan.py`、`app/estimate.py`、`app/pathalias.py`、
+> `app/server.py`（路径白名单）、`resources/models/manifest.json`、`web/src/pages/Upscale.tsx`、
+> `web/src/pages/Tools.tsx`、`web/src/pages/Assets.tsx`、`web/src/pages/Library.tsx`、
+> `web/src/pages/Queue.tsx`、`web/src/components/Sidebar.tsx`、`web/src/components/queue/JobDetail.tsx`、
+> `web/src/components/queue/LogPanel.tsx`、`web/src/components/assets/DownloadCenter.tsx`、
+> `web/src/components/assets/ModelFiles.tsx`、`web/src/components/workbench/ModePicker.tsx`、
+> `web/src/lib/router.ts`、`web/src/lib/types.ts`、`web/src/App.tsx`、`web/src/styles.css`、
+> `tests/test_spec.py`、`tests/test_command.py`、`tests/test_runner.py`、`tests/test_validate.py`、
+> `tests/test_engine.py`、`tests/test_models.py`、`tests/test_manifest.py`、`tests/test_modelplan.py`、
+> `tests/test_estimate.py`、`tests/test_pathalias.py`，以及本次文档与版本号四处
+> （`app/__init__.py`、`web/package.json`、`build.ps1`、`installer/installer.nsi`）。
+
+---
+
 ## README 界面预览改为文章配图（2026-12-27）
 
 > 从微信公众号文章《Tela Desktop：不用再背 tela 参数的 Windows 工作台》

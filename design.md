@@ -285,7 +285,7 @@
 |---|---|
 | CLI 唯一事实来源 | 所有推理参数由 `Spec → argv` 单向生成；不存在第二套逻辑 ✅ |
 | 可复现 | `job.json` 固化 argv、spec、引擎版本、seed、耗时 ✅。**未固化**：GPU/驱动、峰值显存（不采样） |
-| 校验先行 | 后端权威校验（34 条规则）✅。**未实现**：前端没有独立的「即时校验」，而是 250ms 防抖后调后端 |
+| 校验先行 | 后端权威校验（37 条规则）✅。**未实现**：前端没有独立的「即时校验」，而是 250ms 防抖后调后端 |
 | 硬件自适应 | `sm_arch` 判定 + 档位推荐 ✅。**未实现**：UI 没有 per-field 的「推荐值」徽标（只有模式切换套用推荐默认值） |
 | 长任务友好 | 进程树可控 ✅、日志落盘 ✅、进度不伪造 ✅、崩溃可恢复 ✅ |
 | 离线友好 | 引擎支持内置/本地 zip ✅；**ffmpeg 不内置**，模型**没有**离线导入；镜像切换 ✅ |
@@ -323,7 +323,7 @@ tela-gui/
 │  ├─ models.py                 # 模型清单、扫描、缺失、推荐包
 │  ├─ spec.py                   # 生成规格 dataclass + JSON Schema
 │  ├─ command.py                # Spec → argv
-│  ├─ validate.py               # 34 条规则
+│  ├─ validate.py               # 37 条规则
 │  ├─ runner.py                 # 子进程、Job Object、日志、进度、显存
 │  ├─ jobs.py                   # 队列、持久化、恢复
 │  ├─ serve.py                  # tela serve 生命周期（实际落地名）
@@ -810,7 +810,7 @@ type Spec = {
     | "ref2va-swap" | "ref2va-multi" | "i2v" | "t2v"
     | "fl2va-keyframes" | "image-16mp" | "image-4-8mp"
     | "pih3-fast" | "viggle-remake" | "long-video"
-    | "storyboard" | "inpaint" | "refmod" | "quantize";
+    | "storyboard" | "inpaint" | "refmod" | "quantize" | "upscale";
 
   engine: { version?: string };            // 空 = active
   model: {
@@ -943,8 +943,8 @@ type Spec = {
 
 #### 6.7.1 双端共享
 
-> **实现现状（2026-12-12）**：**不是**双端共享。规则只在后端 `app/validate.py` 实现（34 条，含故事板的
-> `V30`），前端没有 `resources/validation/rules.json`，也**没有 TS 侧规则**（`web/src/lib/spec.ts` 只有输入时的
+> **实现现状（2026-12-12）**：**不是**双端共享。规则只在后端 `app/validate.py` 实现（37 条，含故事板的
+> `V30`、Ideogram 的 `V36` 与超分的 `V37`），前端没有 `resources/validation/rules.json`，也**没有 TS 侧规则**（`web/src/lib/spec.ts` 只有输入时的
 > 吸附预览 `nearestGrid` / `nearest32`，不参与判定）。前端 250ms 防抖调 `/api/validate` 拿权威结果
 > （故事板编辑器用 `/api/storyboards/preflight`，同一套规则）；`/api/jobs` 入队前再校验一次，
 > 命中阻断即拒绝（`JOB_SPEC_BLOCKED`）。
@@ -1294,7 +1294,7 @@ CREATE VIRTUAL TABLE artifacts_fts USING fts5(
 > 各页面顶栏只有标题与页面级操作。② **底部操作条不是全局的**：它只存在于工作台
 > （校验摘要 + 命令预览 + 开始生成）；队列详情把日志放在右侧面板。
 > ③ 侧边栏折叠与宽度记忆已实现；导航项为 总览 / 生成 / 队列 / 作品库 / 资产 / 配方 / 工具 / 服务(M6) / 设置
-> （工具是真实页 `#/tools`，故事板 / 提示词助手 / RefMod / 局部重绘 · FaceFix 均可用）。
+> （工具是真实页 `#/tools`，故事板 / 提示词助手 / RefMod / 局部重绘 · FaceFix / 超分 均可用）。
 
 ### 7.2 设计系统
 
@@ -1457,9 +1457,9 @@ CREATE VIRTUAL TABLE artifacts_fts USING fts5(
 1. **模式选择**
    - 顶部一排模式卡片，分三组：**核心模式**（文生视频+语音 / 单图动画 I2V / 首尾帧 FL2VA /
      多参考生视频 / 16.82 MP 静图 / 4–8 MP 静图）、**扩展视频**（角色替换 Ref2VA / 长视频 /
-     pi-H3 1.5 快速）、**专业工具**（Viggle Remake / 量化）。故事板、RefMod 与局部重绘·FaceFix
+     pi-H3 1.5 快速）、**专业工具**（Viggle Remake / 量化）。故事板、RefMod、局部重绘·FaceFix 与超分
      不在工作台卡片里：它们需要各自的整页编辑器（`#/tools/storyboard` / `#/tools/refmod` /
-     `#/tools/inpaint`）。切换时套用该模式推荐默认值。
+     `#/tools/inpaint` / `#/tools/upscale`）。切换时套用该模式推荐默认值。
    - 新建工作台默认选中**多参考生视频**（`DEFAULT_MODE`，与 `web/src/lib/spec.ts` 的同名常量必须一致）。
    - **未实现**：命令面板式搜索、最近使用置顶；切换模式时也不保留跨模式字段。
 2. **素材槽**
@@ -1618,14 +1618,16 @@ CREATE VIRTUAL TABLE artifacts_fts USING fts5(
 > 所以工具页的预告里不列它。
 >
 > **实现现状（2026-12-18，局部重绘已交付）**：本页已交付为 `#/tools`（不再是 `#/soon/tools` 占位，
-> 旧链接会重定向过来）。**故事板、提示词助手、RefMod 构建器与局部重绘 / FaceFix** 均可用；
-> 局部重绘的独立页面是 `#/tools/inpaint`（画布 / 遮罩 / FaceFix / 原音轨 / 结果对比）。
+> 旧链接会重定向过来）。**故事板、提示词助手、RefMod 构建器、局部重绘 / FaceFix 与图像 / 视频超分** 均可用；
+> 局部重绘的独立页面是 `#/tools/inpaint`（画布 / 遮罩 / FaceFix / 原音轨 / 结果对比）；
+> 超分的独立页面是 `#/tools/upscale`（`0.20.0`）。
 
 | 工具 | 形态 | 要点 | 里程碑 |
 |---|---|---|---|
 | RefMod 向导 | 全页三步向导（`#/tools/refmod`） | **已交付（2026-12-14；`0.10.0` 补 F05）**：参考素材 → 概念/描述/保留度/尺寸 → 输出名与预检（路径、重名、预计体积/耗时）；右侧已有列表（重命名 / 回收站 / 定位）；规则 `V31`；页头批量创建（一图一任务，上限 50）与外部导入（校验 `refmod_meta`，同名可覆盖） | M5 ✅ |
 | 故事板 | 全页编辑器 | **已交付（`0.6.0`，`#/tools/storyboard`）**：镜头卡片列表 + 横向时间轴；每镜 `prompt` / `frames` / `seconds` / `seed` / `prompt_neg`；三种时长模式（跟随全局 / 指定帧数 / 指定秒数）；导入导出 `storyboard.json`；整板一次渲染；规则 `V30`。**`prev` 串接未实现**——引擎 0.5.18 把 `prev` 当未知选项拒绝，各镜独立生成，界面明确标注不做首尾帧串接 | M5 ✅ |
 | 局部重绘 / FaceFix | 全页工具（`#/tools/inpaint`） | **已交付（2026-12-18，`0.13.0`）**：图片 / 视频画布（`followCanvas`）、遮罩导入（白 / 黑 / 灰，alpha 忽略，JPG / WebP 归一为灰度 PNG）、`invert/grow/feather`、`denoise`、`diff-diffusion`、FaceFix（并集 bbox 裁剪放大回贴）、原音轨保留（无音轨自动 `none`）、结果对比；规则 `V34`。**H04 画刷绘制、逐帧视频遮罩与 latent 画布 UI 未做** | M5 ✅ |
+| 图像 / 视频超分 | 全页工具（`#/tools/upscale`） | **已交付（2026-12-27，`0.20.0`）**：隐藏模式 `upscale`（`upscaleSource`）；`render -i <source> --upscaler <token> -o <out>`，视频保留帧率与音轨；默认 RelayVSR x2，`upscale_models/` 7 个可选清单条目；任务产物 / 作品库「超分」入口（`?source=`）与工具页第 6 张卡；规则 `V37`；引擎 0.5.19+（`capabilities.upscaler`） | M5 ✅ |
 | 量化 | 向导 | 输入 INT8、格式（INT4/NVFP4）、Hessian/act-scales、LoRA 折叠、输出；适用性检查；长任务进度 | **M6**（未做） |
 
 #### 7.4.7 设置（P0）

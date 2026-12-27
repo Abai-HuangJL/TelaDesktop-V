@@ -204,7 +204,7 @@ app/
 
 | ID | 功能 | 优先级 | 说明 / 验收要点 |
 |---|---|---|---|
-| C01 | 模式选择器 | P0 | 卡片式模式（Spec 共 **17 种**，工作台展示 12 种），分三组：**核心模式** = 文生视频+语音 / 单图动画 I2V / 首尾帧 FL2VA / 多参考生视频 / 16.82 MP 静图 / 4–8 MP 静图 / Ideogram 4.6 图像；**扩展视频** = 角色替换 Ref2VA / 长视频 / pi-H3 1.5 快速；**专业工具** = Viggle Remake / 量化。新建工作台默认选中**多参考生视频**；切换模式套用该模式推荐默认值。**工作台里不出现故事板、RefMod 与局部重绘**：三者需要各自的整页编辑器，入口在 `#/tools/storyboard`、`#/tools/refmod`、`#/tools/inpaint`（`inpaint` 模式仍保留，供旧草稿 / 队列回放 / API 使用；放回工作台只会得到一个无法提交的表单） |
+| C01 | 模式选择器 | P0 | 卡片式模式（Spec 共 **18 种**，工作台展示 12 种），分三组：**核心模式** = 文生视频+语音 / 单图动画 I2V / 首尾帧 FL2VA / 多参考生视频 / 16.82 MP 静图 / 4–8 MP 静图 / Ideogram 4.6 图像；**扩展视频** = 角色替换 Ref2VA / 长视频 / pi-H3 1.5 快速；**专业工具** = Viggle Remake / 量化。新建工作台默认选中**多参考生视频**；切换模式套用该模式推荐默认值。**工作台里不出现故事板、RefMod、局部重绘与超分**：它们需要各自的整页编辑器，入口在 `#/tools/storyboard`、`#/tools/refmod`、`#/tools/inpaint` 与 `#/tools/upscale`（`inpaint` / `upscale` 模式仍保留，供旧草稿、队列回放、任务产物入口与 API 使用；放回工作台只会得到一个无法提交的表单） |
 | C02 | 参考素材槽 | P0 | **按模式显示**（由 `MODE_META[mode].inputs` 决定）：`refs` 模式（角色替换 / 多参考 / 长视频 / Viggle / RefMod / 静图 / 局部重绘）显示「添加素材」「从作品库选」与有序列表；`frames` 模式（单图动画 / 首尾帧）只显示「首帧」「尾帧」；纯提示词模式（文生视频 / pi-H3 / 故事板 / 量化）整个卡片不渲染。素材可走原生选择对话框，也可从作品库多选已索引作品（图片 / 视频 / 音频；按选择顺序追加，已在槽内的作品禁用防重复）；HTML5 drop 在 WebView2 里拿不到真实本地路径，拖放仍未实现。顺序即 `<Picture 1..N>`、`<Video 1>`、`<Audio 1>`；缩略图、时长、分辨率；上移/下移排序；每项尺寸修饰（`:0.92mp` / `:512x512` / `:0.28mp`）；类型错误提示。切换模式后残留的素材会保留并提示「仍会随命令提交」 |
 | C03 | 引用一致性检查 | P0 | 提示词出现 `<Picture N>` 超出槽位数 → 阻断；存在未被引用的槽位 → 警告 |
 | C04 | 提示词编辑器 | P0 | 等宽字体、字符数/行数统计、草稿自动保存；运行前落盘为 `assets\prompt.txt` 并以 `@file` 传入，避免命令行转义问题。**未实现**：行号栏 |
@@ -237,6 +237,7 @@ app/
 | C31 | 内置示例工程 | P1 | 官方 canonical 场景（La Dama `crush`、`night car` 等）作为示例配方；素材按许可提示单独下载 |
 | C32 | 配方（Recipe）管理 | P1 | 整套参数保存/命名/分类/导入导出；内置推荐配方（角色替换、15s 语音、16MP 静图、6GB 流式、长视频 warmup） |
 | C33 | Ideogram 4.6 图像 | P0 | **已交付（`0.19.0`）**：单一 `ideogram` 模式（0 张参考图 = 文生图、1–3 张图片参考 = 编辑，单帧 PNG）；`snapback auto/on/off`、`followRefSize`、`euler` / 12 步 / CFG 1.0（CFG-free，无负面提示词）、`quant.dit` 仅 `int8` / `bf16`；参考图最多 3 张且只接受图片；尺寸边界短边 ≥256 / 长边 ≤8192 / 总像素 ≤4096² / 长宽比 ≤6:1；自然语言英文提示词，不显示六段式 / `@` / AI 优化；模型为 gated Hugging Face 手动下载；规则 36（`V36_*`）；`CAPABILITY_PROBE_VERSION=5`；tela 0.6.1 起 H3 故事板 `--shots` 上限 64 镜；Ideogram 任务不显示采样预览卡（引擎只报步数、不输出预览帧）。 |
+| C34 | 图像 / 视频超分 | P0 | **已交付（`0.20.0`）**：隐藏模式 `upscale`（`MODE_META` 标签「图像/视频超分」，输入 / 必需 `upscaleSource`，`hidden: true`）；`prepare_spec` 清掉 H3 字段（图像源 `frames=1`、视频源 `frames=0`，不写几何、`metadata=none`、无采样预览）；`build_upscale_args` 只发 `render -i <source> --upscaler <model>[:x<scale>][:vae=…][:quant=int8|bf16][:detail=…][:color-fix=…][:tile=…][:tile-overlap=…][:batch=…][:overlap=…][:interval=…][:noise=…][:seed=…] -o <out>` 及可选 `--seed/--crf/--pix-fmt/--metadata none/--name`，绝不发 checkpoint / 提示词 / 参考 / 音频 / 尺寸 / 帧数 / 采样器 / `--preview`；规则 37（`V37_*`，13 个码）；引擎能力 `capabilities.upscaler`（`CAPABILITY_PROBE_VERSION=6`，0.5.19+）；模型角色 `upscale`（`upscale_models/`）+ 7 个可选清单条目、默认 RelayVSR x2；路径白名单放行超分模型；前端 `#/tools/upscale`（`?source=` 深链、`upscaleHash()`）、任务产物 / 作品库「超分」入口、工具页第 6 张卡、资产角色标签「超分模型」。 |
 
 ### D. 队列与批量
 
@@ -428,6 +429,7 @@ app/
 | 30 | 故事板：没有镜头（`V30_STORYBOARD_SHOTS`）、当前引擎不支持 `--shots`（`V30_STORYBOARD_UNSUPPORTED`）、某镜 `<Picture N>` 超出全局图片参考数（`V30_STORYBOARD_PICTURE_RANGE`），以及逐镜检查——某镜提示词为空、`frames` 不在 `17k+5` 网格、同时给了 `frames` 与 `seconds`、字段不被引擎支持（`prev` 等被丢弃） | 阻断 / 警告 / 提示 | 定位到 `storyboard` 或 `storyboard.shots.<i>.*`；帧数一键吸附到 `1 + 17k`；镜头只接受 `prompt` / `frames` / `seconds` / `seed` / `prompt_neg` |
 | 34 | 局部重绘：`inpaint` 模式缺画布 / 遮罩，画布或遮罩文件不存在 / 类型不支持；图片画布帧数不为 1；FaceFix 与 `--remake` / 首帧 / 尾帧 / `--pins` 冲突；`--canvas` / `--mask` / `--facefix` 与 `--controlnet` / `--spectral` 冲突 | 阻断 | 定位到 `inpaint.canvas` / `inpaint.mask` / `inpaint.facefix` / `advanced.extraArgs`；code 为 `V34_*` |
 | 35 | 空提示词（所有渲染模式，storyboard / refmod / replay / dub 除外）：空串或只含空格 / 换行 | 阻断 | 定位到 `prompt.text`；空提示词会被引擎拒绝（`tela: --prompt is missing`），code 为 `V35_PROMPT_REQUIRED` |
+| 37 | 图像 / 视频超分（`mode=upscale`）：缺源 / 源类型 / 源文件不存在、模型缺失或类型 / 模型不存在、倍率 / VAE / 量化 / noise、输出扩展名与源类型不符、引擎 < 0.5.19 或 `capabilities.upscaler=false`、与 `latentUpscale` / `model.checkpoint` / `dub.source` / `audio` 等字段冲突 | 阻断 | 定位到 `upscale.source` / `upscale.model` / `upscale.scale` / `upscale.vae` / `upscale.quant` / `upscale.noise` / `output.name` / `upscale`；code 为 `V37_*` |
 
 ---
 
@@ -448,6 +450,7 @@ app/
 | 故事板 | 多镜头 JSON | `--shots @storyboard.json` | mp4 | P1 |
 | 局部重绘 / FaceFix | canvas + mask（+ ref） | `--canvas` `--mask` `--denoise` `--facefix` `--audio` | mp4/png | P1 |
 | RefMod 构建 | 参考素材 | `tela refmod … -o name` | safetensors | P1 |
+| 图像 / 视频超分 | 图像或视频源（`upscaleSource`） | `render -i <source> --upscaler <model>[:x<scale>][:vae=…][:quant=…]… -o <out>`（不发 checkpoint / 提示词 / 尺寸 / 帧数 / 采样器 / `--preview`） | png / mp4 | P1 |
 
 ---
 

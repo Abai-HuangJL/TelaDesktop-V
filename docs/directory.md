@@ -9,8 +9,8 @@ app/                     Python 后端
   main.py                入口：参数、单实例、启动 uvicorn、WebView2 窗口
   server.py              FastAPI 工厂、鉴权中间件、REST、SSE、SPA、诊断 zip
   spec.py                模式元数据、默认值、归一化与自动吸附
-  validate.py            36 组校验规则（V01–V36）、Issue 分级与修复建议
-  command.py             Spec → tela argv、命令预览与 .ps1/.bat 格式化
+  validate.py            37 组校验规则（V01–V37）、Issue 分级与修复建议
+  command.py             Spec → tela argv（含 upscale 的 `--upscaler` token）、命令预览与 .ps1/.bat 格式化
   models.py / modelfiles.py   模型根扫描、角色分组、精度与布局探测、缺失检测
   manifest.py / modelplan.py  下载清单解析与「当前 spec 还缺哪些模型」
   downloader.py / downloads.py  断点续传与下载中心队列
@@ -39,7 +39,7 @@ app/                     Python 后端
 tests/                   pytest（不依赖真实引擎或 GPU）
 web/                     React 18 + TypeScript + Vite 前端
   src/pages/             Overview / Generate / AudioAsr / AudioClone / Queue / Library / Assets /
-                         Presets / Tools / Storyboard / RefMod / Inpaint / Dub / PromptAssistant /
+                         Presets / Tools / Storyboard / RefMod / Inpaint / Upscale / Dub / PromptAssistant /
                          Serve / Tutorials / Settings
   src/components/        AppShell、workbench/、queue/、library/、storyboard/、refmod/、
                          inpaint/、prompt/、audio/、assets/、settings/
@@ -72,7 +72,7 @@ main.py                  PyInstaller 入口（窗口版异常落盘）
 | `#/presets` | 配方库 |
 | `#/audio/asr`、`#/audio` | 音频 · 语音识别（音频 / 视频 → 纯文本或 SRT） |
 | `#/audio/clone` | 音频 · 音色克隆（参考音色 + 文本 → WAV） |
-| `#/tools` | 工具页（故事板、提示词助手、RefMod、配音、局部重绘均可用） |
+| `#/tools` | 工具页（故事板、提示词助手、RefMod、配音、局部重绘、超分均可用） |
 | `#/tools/storyboard` | 故事板工具入口（新建 / 最近的故事板） |
 | `#/tools/storyboard/new`、`#/tools/storyboard/recent` | 新建故事板 / 最近的故事板列表 |
 | `#/tools/storyboard/<id>` | 故事板编辑器（打开指定故事板） |
@@ -80,6 +80,7 @@ main.py                  PyInstaller 入口（窗口版异常落盘）
 | `#/tools/prompt` | 提示词助手全页 |
 | `#/tools/dub` | 配音页（单视频 + 提示词，只重生成音频） |
 | `#/tools/inpaint` | 局部重绘 / FaceFix（画布 / 遮罩 / 参数 / 前后对比） |
+| `#/tools/upscale`（可带 `?source=<路径>`） | 图像 / 视频超分（源 / 模型 / 倍率 / 参数；隐藏模式 `upscale`） |
 | `#/serve` | `tela serve` 控制台（启停 / `/health` / 释放显存 / 端点表 / 局域网开关） |
 | `#/tutorials` | 使用教程（侧栏「设置」下方的视频教程二维码，点击打开抖音 / 浏览器） |
 | `#/settings`、`#/settings/<tab>` | 设置：`general` / `paths` / `engine` / `tools`（依赖）/ `prompt` / `appearance` / `diagnostics` / `about` |

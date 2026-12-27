@@ -336,7 +336,7 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 | POST | `/api/engine/rollback` | 回滚到唯一备份 |
 | POST | `/api/engine/verify` | 校验 `{ version? }`（默认活动版本） |
 | DELETE | `/api/engine/versions/{version}` | 删除非活动版本；active / backup 返回 `ENGINE_IN_USE` |
-| GET | `/api/engine/capabilities?version=&refresh=` | flags、子命令、`textQuant`（`--help` 探测到的 text 精度值）、`latentUpscaler`（按版本判断，0.5.20+）、`unprunedCheckpoints`（按版本判断，0.5.21+）、`ideogram`（0.5.21+）、`modelFamilies`（0.5.21+ 为 `["h3","ideogram4"]`，否则 `["h3"]`）与 `storyboardMaxShots`（0.6.1+ → 64，否则 100）。探测缓存版本为 `CAPABILITY_PROBE_VERSION=5`；读取旧缓存时会补全这三个字段 |
+| GET | `/api/engine/capabilities?version=&refresh=` | flags、子命令、`textQuant`（`--help` 探测到的 text 精度值）、`latentUpscaler`（按版本判断，0.5.20+）、`unprunedCheckpoints`（按版本判断，0.5.21+）、`ideogram`（0.5.21+）、`upscaler`（按版本判断，0.5.19+）、`modelFamilies`（0.5.21+ 为 `["h3","ideogram4"]`，否则 `["h3"]`）与 `storyboardMaxShots`（0.6.1+ → 64，否则 100）。探测缓存版本为 `CAPABILITY_PROBE_VERSION=6`；读取旧缓存时会补全这些字段 |
 
 约定：
 
@@ -601,11 +601,11 @@ Spec 是工作台的唯一事实来源：所有控件只改 Spec，校验与命�
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/spec/modes` | 生成模式元数据（`id` / `label` / `output` / `p0` / `requires`）与 `SPEC_VERSION`；共 **17** 个模式（含 `ideogram` 与隐藏的 `replay` / `dub`） |
+| GET | `/api/spec/modes` | 生成模式元数据（`id` / `label` / `output` / `p0` / `requires`）与 `SPEC_VERSION`；共 **18** 个模式（含 `ideogram` 与隐藏的 `replay` / `dub` / `upscale`） |
 | GET | `/api/spec/defaults?mode=` | 指定模式的默认 Spec（省略 `mode` 时用 `ref2va-multi`，即工作台的默认模式） |
 | GET | `/api/minimal/profile?mode=&checkpoint=` | 极简生成配置：默认 Spec、`euler/8`、SelfLift `5+3/x2`、可选主模型列表与依赖状态；`mode` 仅接受 `t2v` / `i2v` / `fl2va-keyframes` / `ref2va-multi`，`checkpoint` 可选（缺省用 Singularity 默认模型） |
 | POST | `/api/spec/normalize` | 归一化 Spec，返回自动吸附产生的 `issues` 与 `summary` |
-| POST | `/api/validate` | 36 条硬约束校验（后端权威，含 SelfLift V33 / 局部重绘 V34 / Ideogram V36），额外返回显存 / 耗时 `estimate` |
+| POST | `/api/validate` | 37 条硬约束校验（后端权威，含 SelfLift V33 / 局部重绘 V34 / Ideogram V36 / 超分 V37），额外返回显存 / 耗时 `estimate` |
 | POST | `/api/command/preview` | 生成 argv、展示串、`.ps1` / `.bat` 片段；`{ engineExe }` 可覆盖可执行文件。`mode=ideogram` 时只生成图像渲染命令（见下） |
 | POST | `/api/command/export` | 导出脚本：`{ spec \| jobId, format: "ps1" \| "bat", path }` |
 
@@ -633,6 +633,19 @@ Spec 是工作台的唯一事实来源：所有控件只改 Spec，校验与命�
 | `latentUpscale.scale` | `:x<scale>` 目标倍率（`targetWidth/Height` 为 0 时使用） |
 | `latentUpscale.targetWidth` / `targetHeight` | `:size=WxH` 目标尺寸，32 的倍数且大于首段 |
 | `latentUpscale.splitSigma` | 可选 `:split=<sigma>`，`(0, 1)` |
+
+`0.20.0` 新增的 Spec 字段（`mode=upscale` 独立超分，都可选）：
+
+| 字段 | 说明 |
+| --- | --- |
+| `upscale.source` | 要超分的源图像 / 视频（`-i`） |
+| `upscale.model` | `upscale_models/` 里的超分模型，默认 RelayVSR x2；token 首项 |
+| `upscale.scale` | 倍率（`(0, 8]`，默认 2），`--upscaler` 的 `:x<scale>` |
+| `upscale.vae` | 可选 `:vae=<path>` |
+| `upscale.quant` | `int8` / `bf16`（留空自动），`:quant=` |
+| `upscale.detail` / `upscale.colorFix` | `:detail=0–1` / `:color-fix=lab\|wavelet\|adain` |
+| `upscale.noise` / `upscale.seed` | `:noise=0–2`（仅 SeedVR2）/ `:seed=` |
+| `upscale.tile` / `tileOverlap` / `batch` / `overlap` / `interval` | `:tile=` / `:tile-overlap=` / `:batch=` / `:overlap=` / `:interval=` |
 
 规则 36（`V36_*`，Ideogram 4.6 家族）在 `mode=ideogram` 或选中 Ideogram checkpoint 时启用：
 
@@ -662,8 +675,33 @@ Spec 是工作台的唯一事实来源：所有控件只改 Spec，校验与命�
 guidance / slg / dial、audio、frames、crf、pix-fmt、keyframes、canvas / mask、window-*、extend、
 latent-upscaler、refmod、`--shots` 或 `--vae`（P1 由引擎自动发现 `flux2-vae.safetensors`）。
 
-隐藏模式 `replay` / `dub` 也会出现在 `/api/spec/modes` 的 `modes` 列表中（`replay` 带
-`hidden: true`）；工作台不展示它们，分别由作品库「1:1 回放」与 `#/tools/dub` 创建。
+隐藏模式 `replay` / `dub` / `upscale` 也会出现在 `/api/spec/modes` 的 `modes` 列表中（都带
+`hidden: true`）；工作台不展示它们，分别由作品库「1:1 回放」、`#/tools/dub` 与 `#/tools/upscale` 创建。
+
+规则 37（`V37_*`，`mode=upscale`）覆盖独立图像 / 视频超分：
+
+| code | 含义 |
+| --- | --- |
+| `V37_SOURCE_REQUIRED` | 缺少要超分的源图像 / 视频（`upscale.source`） |
+| `V37_SOURCE_KIND` | 只接受图像（png / jpg / webp / bmp / tif）或视频（mp4 / mov / mkv / webm / avi / m4v） |
+| `V37_SOURCE_MISSING` | 源图像 / 视频文件不存在 |
+| `V37_MODEL_REQUIRED` | 缺少超分模型（`upscale.model`，可跳转下载中心） |
+| `V37_MODEL_KIND` | 必须是 `.safetensors` 等模型文件，且角色为 `upscale` |
+| `V37_MODEL_MISSING` | 超分模型文件不存在 |
+| `V37_SCALE` | 倍率必须在 `(0, 8]`；RelayVSR x2 / x4 必须用与模型名对应的倍率 |
+| `V37_VAE` | 指定的超分 VAE 文件不存在 |
+| `V37_QUANT` | 量化只能留空（自动）或 `int8` / `bf16` |
+| `V37_NOISE` | `noise` 必须在 0–2 之间；RelayVSR 不支持 `noise` |
+| `V37_VIDEO_OUTPUT` | 输出扩展名必须与源类型一致（图像源 `.png`，视频源 `.mp4`） |
+| `V37_ENGINE` | 需要 tela **0.5.19+**；引擎报告 `capabilities.upscaler=false` 也会阻断 |
+| `V37_CONFLICT` | 与 `latentUpscale` / `model.checkpoint` / `dub.source` / `audio` 等采样栈字段冲突 |
+
+`mode=upscale` 只生成超分命令：`render -i <source> --upscaler <token> -o <out>`，另可选
+`--seed` / `--crf` / `--pix-fmt` / `--metadata none` / `--name`；`--upscaler` 的 token 为
+`<模型路径>[:x<倍率>][:vae=<path>][:quant=int8|bf16][:detail=..][:color-fix=..][:tile=..][:tile-overlap=..][:batch=..][:overlap=..][:interval=..][:noise=..][:seed=..]`。
+**不会**出现 `--checkpoint`、提示词、参考 / 音频、`--width` / `--height` / `--size`、`--frames`、采样器与 `--preview`。
+`prepare_spec` 会把 H3 字段（采样 / 音频 / 帧数 / 画布等）清掉，图像源固定 `frames=1`、视频源 `frames=0`，
+不写几何尺寸、`metadata=none`；超分没有 `--preview` 采样预览。
 
 ### 4.1 极简生成固定配置
 
@@ -709,7 +747,7 @@ latent-upscaler、refmod、`--shots` 或 `--vae`（P1 由引擎自动发现 `flu
 - `.ps1` 写 UTF-8 with BOM，`.bat` 写 UTF-8 并加 `chcp 65001`。
 - 按 `jobId` 导出时复用 `job.json` 里保存的 argv，只把首项替换成当前活动引擎的可执行文件。
 
-生成模式（`app/spec.py` 的 `MODE_META`，共 **17** 个）：
+生成模式（`app/spec.py` 的 `MODE_META`，共 **18** 个）：
 
 | id | 名称 | 输出 | P0 | 素材槽（`inputs`） |
 | --- | --- | --- | --- | --- |
@@ -730,6 +768,7 @@ latent-upscaler、refmod、`--shots` 或 `--vae`（P1 由引擎自动发现 `flu
 | `quantize` | 量化 | safetensors | | — |
 | `replay` | 引擎回放 | mp4 | | — |
 | `dub` | 配音 | mp4 | | `dubSource` |
+| `upscale` | 图像/视频超分 | png/mp4 | | `upscaleSource` |
 
 `inputs` 表明该模式真正消费哪些素材槽（`refs` = 有序「添加素材」列表，`frames` = 首帧/尾帧），
 工作台据此隐藏其余控件；为空表示纯提示词模式，整个素材槽卡片不渲染。
@@ -1026,8 +1065,13 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
 | 字段 | 说明 |
 | --- | --- |
 | `id` | 稳定 id（小写、数字、`.` `_` `-`），前端与 `active` 都用它 |
-| `role` / `target` | 角色：`diffusion` / `text_encoder` / `vae` / `lora` / `refmod`；`target` 是模型根下的落盘子目录 |
+| `role` / `target` | 角色：`diffusion` / `text_encoder` / `vae` / `lora` / `refmod` / `upscale`；`target` 是模型根下的落盘子目录 |
 | `repo` / `revision` / `file` | Hugging Face 仓库、revision（默认 `main`）与仓库内路径 |
+
+`upscale` 角色（落盘 `upscale_models/`）的清单条目共 7 个，全部 `optional: true`、`packs` 为空，
+由用户在下载中心按需下载：`upscale-relayvsr-x2` / `upscale-relayvsr-x4`（默认 RelayVSR x2）、
+`upscale-relayvsr-vae-x2` / `upscale-relayvsr-vae-x4`、`upscale-seedvr2-3b` /
+`upscale-seedvr2-7b-sharp` / `upscale-seedvr2-vae`。模型页分组标题为「超分模型」。
 | `sizeBytes` | **近似**体积；真实大小以下载时的 `Content-Length` 为准 |
 | `sha256` | 可选；为空表示只校验大小与 ETag，结果里记为 `verified: "size"` |
 | `optional` / `packs` / `arch` / `license` / `homepage` | 可选标记、所属推荐包、适用架构、许可与仓库地址 |
