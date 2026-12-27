@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .spec import MAX_SEED, infer_kind, is_valid_frames, make_issue
+from .spec import MAX_SEED, infer_kind, is_valid_frames, make_issue, upscale_kind
 from .inpaint import canvas_is_image, canvas_is_video, follows_canvas
 from .refmods import clean_name as refmod_name
 from .refmods import target_path as refmod_target_path
@@ -262,6 +262,9 @@ def default_output_path(spec: dict[str, Any], *, fallback_dir: str | Path | None
         fmt = str(out.get("format") or "mp4").lower()
         if fmt in {"mp4", "wav", "flac", "mp3"}:
             suffix = f".{fmt}"
+    if str(spec.get("mode") or "") == "upscale":
+        kind = upscale_kind((spec.get("upscale") or {}).get("source"))
+        suffix = ".mp4" if kind == "video" else ".png"
     if str(spec.get("mode") or "") == "inpaint" and follows_canvas(spec):
         canvas = str((spec.get("inpaint") or {}).get("canvas") or "")
         if canvas_is_image(canvas):
@@ -403,6 +406,8 @@ def _render_argv(
     combined with ``--prompt`` (``--shots cannot be combined with --prompt``), so
     the storyboard path must not emit it either.
     """
+    if str(spec.get("mode") or "") == "upscale":
+        return build_upscale_args(spec, output_path=output_path)
     if str(spec.get("mode") or "") == "ideogram":
         return _ideogram_argv(spec, prompt_path=prompt_path, output_path=output_path)
     argv: list[str] = ["render"]
@@ -656,6 +661,77 @@ def build_replay_args(spec: dict[str, Any], *, output_path: str | None) -> list[
     return argv
 
 
+def _upscale_token(block: dict[str, Any]) -> str:
+    """Build the ``--upscaler`` token: absolute path plus supported modifiers.
+
+    Whitelisted modifiers only. The engine rejects unknown ones by failing the
+    whole render, so anything the tool page does not surface stays out.
+    """
+    model = str(block.get("model") or "").strip()
+    if not model:
+        return ""
+    parts = [model]
+    scale = _safe_float(block.get("scale"))
+    if scale is not None and 0 < scale <= 8:
+        parts.append(f"x{_number(scale)}")
+    vae = str(block.get("vae") or "").strip()
+    if vae:
+        parts.append(f"vae={vae}")
+    quant = str(block.get("quant") or "").strip().lower()
+    if quant in {"int8", "bf16"}:
+        parts.append(f"quant={quant}")
+    detail = _safe_float(block.get("detail"))
+    if detail is not None and 0 <= detail <= 1:
+        parts.append(f"detail={_number(detail)}")
+    color_fix = str(block.get("colorFix") or "off").strip().lower()
+    if color_fix in {"lab", "wavelet", "adain"}:
+        parts.append(f"color-fix={color_fix}")
+    for key, flag in (
+        ("tile", "tile"),
+        ("tileOverlap", "tile-overlap"),
+        ("batch", "batch"),
+        ("overlap", "overlap"),
+        ("interval", "interval"),
+    ):
+        value = _safe_int(block.get(key), 0) or 0
+        if value > 0:
+            parts.append(f"{flag}={value}")
+    noise = _safe_float(block.get("noise"))
+    if noise is not None and 0 <= noise <= 2:
+        parts.append(f"noise={_number(noise)}")
+    upscale_seed = _safe_int(block.get("seed"))
+    if upscale_seed is not None:
+        parts.append(f"seed={upscale_seed}")
+    return ":".join(parts)
+
+
+def build_upscale_args(spec: dict[str, Any], *, output_path: str | None = None) -> list[str]:
+    """Render argv for standalone super-resolution.
+
+    Only ``-i`` / ``--upscaler`` / ``-o`` and the few generic output flags are
+    emitted. A checkpoint, prompt, ref, size or frame count would turn this into
+    a sampler render the engine rejects together with ``--upscaler``.
+    """
+    block = spec.get("upscale") or {}
+    argv: list[str] = ["render"]
+    source = str(block.get("source") or "").strip()
+    if source:
+        argv.extend(["-i", source])
+    token = _upscale_token(block)
+    if token:
+        argv.extend(["--upscaler", token])
+    out = spec.get("output") or {}
+    _add(argv, "--seed", out.get("seed"))
+    _add(argv, "--crf", out.get("crf"))
+    _add(argv, "--pix-fmt", out.get("pixFmt"))
+    if str(out.get("metadata") or "embed") == "none":
+        argv.extend(["--metadata", "none"])
+    _add(argv, "--name", out.get("name"))
+    if output_path:
+        argv.extend(["-o", output_path])
+    return argv
+
+
 def build_spec_args(
     spec: dict[str, Any],
     *,
@@ -672,6 +748,8 @@ def build_spec_args(
     ``spec["storyboard"]["filePath"]`` so a preview can be built without a job
     directory.
     """
+    if str(spec.get("mode") or "") == "upscale":
+        return build_upscale_args(spec, output_path=output_path)
     if str(spec.get("mode") or "") == "storyboard":
         path = storyboard_path or stored_storyboard_path(spec)
         return build_storyboard_args(spec, storyboard_path=path, output_path=output_path)
@@ -1074,6 +1152,17 @@ def preview_command(
     if str(spec.get("mode") or "") == "replay":
         out_path = default_output_path(spec)
         argv = [engine_exe, *build_replay_args(spec, output_path=out_path)]
+        return {
+            "argv": argv,
+            "display": format_command_line(argv),
+            "ps1": format_ps1(argv),
+            "bat": format_bat(argv),
+            "promptPath": "",
+            "outputPath": out_path or "",
+        }
+    if str(spec.get("mode") or "") == "upscale":
+        out_path = default_output_path(spec)
+        argv = [engine_exe, *build_upscale_args(spec, output_path=out_path)]
         return {
             "argv": argv,
             "display": format_command_line(argv),

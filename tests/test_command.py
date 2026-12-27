@@ -6,6 +6,7 @@ from app.command import (
     build_args,
     build_refmod_args,
     build_spec_args,
+    build_upscale_args,
     default_output_path,
     format_command_line,
     format_latent_upscaler,
@@ -1128,3 +1129,119 @@ def test_h3_emits_selected_text_encoder() -> None:
 def test_text_encoder_flag_omitted_when_not_selected() -> None:
     spec = prepare_spec({"mode": "t2v", "prompt": {"text": "A cat"}})[0]
     assert "--text-encoder" not in build_args(spec, prompt_path="p.txt")
+
+
+def _upscale(**overrides):
+    raw = {
+        "mode": "upscale",
+        "upscale": {
+            "source": "D:/media/clip.mp4",
+            "model": "D:/models/upscale_models/relayvsr_x2_lightx2v_int8_convrot.safetensors",
+            "vae": "D:/models/vae/relayvsr/relayvsr_flash_vae_x2_fp32.safetensors",
+            "scale": 2,
+        },
+        "output": {"dir": "D:/out", "name": "clip-up.mp4"},
+    }
+    raw.update(overrides)
+    return prepare_spec(raw)[0]
+
+
+def test_upscale_golden_argv_has_only_upscale_flags() -> None:
+    spec = _upscale()
+    argv = build_upscale_args(spec, output_path="D:/out/clip-up.mp4")
+    assert argv == [
+        "render",
+        "-i",
+        "D:/media/clip.mp4",
+        "--upscaler",
+        "D:/models/upscale_models/relayvsr_x2_lightx2v_int8_convrot.safetensors:x2:vae=D:/models/vae/relayvsr/relayvsr_flash_vae_x2_fp32.safetensors",
+        "--seed",
+        "-1",
+        "--crf",
+        "16",
+        "--pix-fmt",
+        "yuv420p",
+        "--metadata",
+        "none",
+        "--name",
+        "clip-up.mp4",
+        "-o",
+        "D:/out/clip-up.mp4",
+    ]
+    for forbidden in (
+        "--checkpoint", "--prompt", "--prompt-neg", "--ref", "--first-frame", "--last-frame",
+        "--audio", "--width", "--height", "--size", "--frames", "--sampler", "--steps",
+        "--cfg", "--shift", "--knots", "--guidance", "--slg", "--dial", "--lora",
+        "--text-encoder", "--dwd-adapter", "--image-vae", "--latent-upscaler", "--shots",
+        "--refmod", "--dub", "--canvas", "--mask", "--extend",
+    ):
+        assert forbidden not in argv, forbidden
+
+
+def test_upscale_argv_is_image_and_video_safe() -> None:
+    spec = _upscale(upscale={"source": "D:/media/a.png", "model": "D:/m/relayvsr_x4_int8_convrot.safetensors", "scale": 4})
+    argv = build_upscale_args(spec, output_path="D:/out/a-up.png")
+    assert argv[0] == "render"
+    assert argv[argv.index("-i") + 1] == "D:/media/a.png"
+    assert "--upscaler" in argv
+    assert ":x4" in argv[argv.index("--upscaler") + 1]
+    assert "--frames" not in argv
+    assert "--audio" not in argv
+
+
+def test_upscale_argv_carries_optional_flags_and_advanced_modifiers() -> None:
+    spec = _upscale(
+        upscale={
+            "source": "D:/media/a.png",
+            "model": "D:/m/seedvr2_3b_int8_convrot.safetensors",
+            "scale": 2,
+            "quant": "int8",
+            "detail": 0.5,
+            "colorFix": "lab",
+            "noise": 0.25,
+            "seed": 7,
+            "tile": 512,
+            "tileOverlap": 64,
+        },
+        output={"dir": "D:/out", "seed": 42, "crf": 18, "pixFmt": "yuv444p", "metadata": "embed"},
+    )
+    argv = build_upscale_args(spec, output_path="D:/out/a.png")
+    token = argv[argv.index("--upscaler") + 1]
+    assert token.startswith("D:/m/seedvr2_3b_int8_convrot.safetensors")
+    for part in (":x2", ":quant=int8", ":detail=0.5", ":color-fix=lab", ":noise=0.25", ":seed=7", ":tile=512", ":tile-overlap=64"):
+        assert part in token, part
+    assert argv[argv.index("--seed") + 1] == "42"
+    assert argv[argv.index("--crf") + 1] == "18"
+    assert argv[argv.index("--pix-fmt") + 1] == "yuv444p"
+    # ``prepare_spec`` forces ``metadata: none`` for upscale: the engine would
+    # otherwise embed a RenderSpec the app cannot replay back into this mode.
+    assert argv[argv.index("--metadata") + 1] == "none"
+
+
+def test_upscale_empty_source_and_model_do_not_raise() -> None:
+    spec = prepare_spec({"mode": "upscale"})[0]
+    argv = build_upscale_args(spec, output_path="D:/out/x.png")
+    assert argv[0] == "render"
+    assert "-i" not in argv
+    assert "--upscaler" not in argv
+
+
+def test_default_output_path_uses_upscale_source_kind(tmp_path) -> None:
+    image = _upscale(upscale={"source": "D:/media/a.png", "model": "D:/m/up.safetensors"}, output={"dir": str(tmp_path)})
+    video = _upscale(upscale={"source": "D:/media/a.mp4", "model": "D:/m/up.safetensors"}, output={"dir": str(tmp_path)})
+    assert default_output_path(image).endswith(".png")
+    assert default_output_path(video).endswith(".mp4")
+
+
+def test_preview_for_upscale_has_no_prompt_path() -> None:
+    spec = _upscale()
+    preview = preview_command(spec)
+    assert preview["argv"][1] == "render"
+    assert preview["argv"][2] == "-i"
+    assert preview["promptPath"] == ""
+    assert preview["outputPath"].endswith(".mp4")
+
+
+def test_build_spec_args_dispatches_upscale() -> None:
+    spec = _upscale()
+    assert build_spec_args(spec, prompt_path="p.txt", output_path="D:/out/x.mp4")[1] == "-i"
