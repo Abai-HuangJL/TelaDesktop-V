@@ -39,11 +39,13 @@ from .spec import (
     FRAMES_PER_SECOND,
     IDEOGRAM_MODE,
     MODE_META,
+    UPSCALE_MODE,
     frames_for_duration,
     make_issue,
     normalize_size_expr,
     snap_dimension,
     storyboard_max_shots,
+    upscale_kind,
 )
 from .util import cuda_key, version_key
 
@@ -52,6 +54,7 @@ SUPPORTED_SM = {"sm_75", "sm_86", "sm_89", "sm_120", "sm_121"}
 BLACKWELL = {"sm_120", "sm_121"}
 TURING_MIN_ENGINE = (0, 5, 20)
 IDEOGRAM_MIN_ENGINE = (0, 5, 21)
+UPSCALE_MIN_ENGINE = (0, 5, 19)
 IDEOGRAM_MAX_REFS = 3
 IDEOGRAM_MIN_SIDE = 256
 IDEOGRAM_MAX_SIDE = 8192
@@ -86,6 +89,7 @@ HIDDEN_FLAGS = {
     "--step-cache-thresh",
     "--encode-cache",
     "--latent-upscaler",
+    "--upscaler",
 }
 SHIFT_RE = re.compile(r"^\d+(?:\.\d+)?/\d+(?:\.\d+)?$")
 PICTURE_RE = re.compile(r"<Picture\s+(\d+)>", re.I)
@@ -268,11 +272,13 @@ def validate_spec(
     family = resolve_model_family(spec, ctx)
     ctx.model_family = family
     skip_h3 = family == FAMILY_IDEOGRAM
+    is_upscale = str(spec.get("mode") or "") == UPSCALE_MODE
     try:
         _rule_gpu(spec, ctx, issues)
-        _rule_frames(spec, ctx, issues)
-        _rule_dimensions(spec, ctx, issues)
-        if not skip_h3:
+        if not is_upscale:
+            _rule_frames(spec, ctx, issues)
+            _rule_dimensions(spec, ctx, issues)
+        if not skip_h3 and not is_upscale:
             _rule_output_kind(spec, ctx, issues)
             _rule_firstlast_refs(spec, ctx, issues)
             _rule_mask_canvas(spec, ctx, issues)
@@ -288,27 +294,28 @@ def validate_spec(
             _rule_picture_refs(spec, ctx, issues)
             _rule_prompt_sections(spec, ctx, issues)
         _rule_prompt_required(spec, ctx, issues)
-        if not skip_h3:
+        if not skip_h3 and not is_upscale:
             _rule_dialogue(spec, ctx, issues)
         _rule_models(spec, ctx, issues)
         _rule_output_dir(spec, ctx, issues)
         _rule_output_name(spec, ctx, issues)
-        if not skip_h3:
+        if not skip_h3 and not is_upscale:
             _rule_window(spec, ctx, issues)
             _rule_long_video(spec, ctx, issues)
             _rule_window_prompt_beats(spec, ctx, issues)
         _rule_storyboard(spec, ctx, issues)
         _rule_refmod(spec, ctx, issues)
         _rule_replay(spec, ctx, issues)
-        if not skip_h3:
+        if not skip_h3 and not is_upscale:
             _rule_extend(spec, ctx, issues)
         _rule_dub(spec, ctx, issues)
-        if not skip_h3:
+        if not skip_h3 and not is_upscale:
             _rule_advanced_refs(spec, ctx, issues)
             _rule_advanced_sampling(spec, ctx, issues)
             _rule_latent_upscale(spec, ctx, issues)
         _rule_serve(spec, ctx, issues)
         _rule_flags(spec, ctx, issues)
+        _rule_upscale(spec, ctx, issues)
         if skip_h3 or (str(spec.get("mode") or "") == IDEOGRAM_MODE):
             _rule_ideogram(spec, ctx, issues)
     finally:
@@ -2844,6 +2851,213 @@ def _ideogram_size_problem(out: dict[str, Any]) -> str | None:
     if long / short > IDEOGRAM_MAX_ASPECT:
         return f"长宽比 {long}:{short} 超过 6:1"
     return None
+
+
+_UPSCALE_MODEL_EXTS = {".safetensors", ".gguf", ".bin", ".pt", ".ckpt"}
+_UPSCALE_SCALE_IN_NAME = re.compile(r"(?:^|[_-])x([248])(?:[_.]|$)", re.I)
+
+
+def _upscale_model_problem(spec: dict[str, Any], ctx: ValidationContext, model: str) -> tuple[str, str] | None:
+    """Return (code, message) when the selected upscaler model is unusable."""
+    suffix = Path(model).suffix.lower()
+    if suffix not in _UPSCALE_MODEL_EXTS:
+        return ("V37_MODEL_KIND", "超分模型必须是 .safetensors 等模型文件")
+    if ctx.models:
+        item = find_model(ctx.models, model, "upscale") or find_model(ctx.models, model, None)
+        if item is not None and item.get("role") and item.get("role") != "upscale":
+            return ("V37_MODEL_KIND", f"选中的是 {item.get('role')} 角色文件，不是超分模型")
+    if not Path(model).is_file():
+        return ("V37_MODEL_MISSING", "超分模型文件不存在")
+    return None
+
+
+def _rule_upscale(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]) -> None:
+    """Rule 37: standalone image/video super-resolution constraints."""
+    if str(spec.get("mode") or "") != UPSCALE_MODE:
+        return
+    block = spec.get("upscale") or {}
+    source = str(block.get("source") or "").strip()
+    if not source:
+        _add(
+            issues,
+            "V37_SOURCE_REQUIRED",
+            37,
+            "block",
+            "缺少要超分的源图像 / 视频",
+            field="upscale.source",
+            hint="选择一张图片或一段视频，或从任务产物 / 作品库点「超分」。",
+        )
+    else:
+        kind = upscale_kind(source)
+        if kind not in {"image", "video"}:
+            _add(
+                issues,
+                "V37_SOURCE_KIND",
+                37,
+                "block",
+                "超分只接受图像或视频源",
+                field="upscale.source",
+                hint="支持 png / jpg / webp / bmp / tif 与 mp4 / mov / mkv / webm / avi / m4v。",
+            )
+        elif not Path(source).is_file():
+            _add(
+                issues,
+                "V37_SOURCE_MISSING",
+                37,
+                "block",
+                "源图像 / 视频文件不存在",
+                field="upscale.source",
+                hint=source,
+            )
+
+    model = str(block.get("model") or "").strip()
+    if not model:
+        _add(
+            issues,
+            "V37_MODEL_REQUIRED",
+            37,
+            "block",
+            "缺少超分模型",
+            field="upscale.model",
+            hint="到模型资产页扫描，或在下载中心下载 RelayVSR / SeedVR2 权重。",
+            fix={"kind": "download", "label": "去下载", "route": "#/assets/downloads"},
+        )
+    else:
+        problem = _upscale_model_problem(spec, ctx, model)
+        if problem is not None:
+            code, message = problem
+            _add(issues, code, 37, "block", message, field="upscale.model", hint=model)
+
+    try:
+        scale = float(block.get("scale") or 0)
+    except (TypeError, ValueError, OverflowError):
+        scale = 0.0
+    if not (0 < scale <= 8):
+        _add(
+            issues,
+            "V37_SCALE",
+            37,
+            "block",
+            f"超分倍率 {block.get('scale')} 不在 (0, 8] 内",
+            field="upscale.scale",
+            hint="RelayVSR x2 / x4 模型必须用对应倍率；SeedVR2 可用 1–4。",
+        )
+    match = _UPSCALE_SCALE_IN_NAME.search(Path(model).name)
+    if match and "relayvsr" in Path(model).name.lower():
+        expected = float(match.group(1))
+        if scale != expected:
+            _add(
+                issues,
+                "V37_SCALE",
+                37,
+                "block",
+                f"RelayVSR 模型需要 :x{int(expected)} 倍率（当前 {block.get('scale')}）",
+                field="upscale.scale",
+                hint="x2 模型只能 :x2，x4 模型只能 :x4，否则引擎拒绝。",
+            )
+
+    vae = str(block.get("vae") or "").strip()
+    if vae and not Path(vae).is_file():
+        _add(
+            issues,
+            "V37_VAE",
+            37,
+            "block",
+            "超分 VAE 文件不存在",
+            field="upscale.vae",
+            hint=vae,
+        )
+
+    quant = str(block.get("quant") or "").strip().lower()
+    if quant not in {"", "int8", "bf16"}:
+        _add(
+            issues,
+            "V37_QUANT",
+            37,
+            "block",
+            f"超分量化的取值 {block.get('quant')} 不受支持",
+            field="upscale.quant",
+            hint="留空（自动）或 int8 / bf16 可用。",
+        )
+
+    noise = block.get("noise")
+    if noise is not None:
+        try:
+            value = float(noise)
+        except (TypeError, ValueError, OverflowError):
+            value = -1
+        if not (0 <= value <= 2):
+            _add(
+                issues,
+                "V37_NOISE",
+                37,
+                "block",
+                "超分 noise 必须在 0–2 之间",
+                field="upscale.noise",
+            )
+        elif "relayvsr" in Path(model).name.lower():
+            _add(
+                issues,
+                "V37_NOISE",
+                37,
+                "block",
+                "RelayVSR 不支持 noise 修饰符",
+                field="upscale.noise",
+                hint="noise 只用于 SeedVR2；清空这个字段。",
+            )
+
+    source_kind = upscale_kind(source) if source else ""
+    out = spec.get("output") or {}
+    name = str(out.get("name") or "").strip().lower()
+    image_name = name.endswith((".png", ".jpg", ".jpeg", ".webp"))
+    video_name = name.endswith((".mp4", ".mov", ".mkv", ".webm"))
+    if (source_kind == "video" and image_name) or (source_kind == "image" and video_name):
+        _add(
+            issues,
+            "V37_VIDEO_OUTPUT",
+            37,
+            "block",
+            "输出扩展名必须与源类型一致",
+            field="output.name",
+            hint="图像源输出 .png；视频源输出 .mp4（音轨自动保留）。",
+        )
+
+    caps = ctx.capabilities or {}
+    version = _engine_version_text(ctx)
+    if (version and version_key(version) < UPSCALE_MIN_ENGINE) or caps.get("upscaler") is False:
+        _add(
+            issues,
+            "V37_ENGINE",
+            37,
+            "block",
+            f"当前引擎 {version or '（未知）'} 不支持 --upscaler（需要 0.5.19+）",
+            field="upscale.model",
+            hint="在「设置 → 引擎」升级 tela 到 0.6.1（推荐）或 0.5.19+。",
+            fix={"kind": "openSettings", "label": "打开引擎设置", "route": "#/settings/engine"},
+        )
+
+    # ``prepare_spec`` rebuilds an upscale spec from ``_base_spec`` and clears
+    # these fields, so this is defence-in-depth for a raw spec handed straight
+    # to ``validate_spec`` (tests, API callers that skip normalization).
+    conflicts = []
+    if (spec.get("latentUpscale") or {}).get("enabled"):
+        conflicts.append("latentUpscale")
+    if str((spec.get("model") or {}).get("checkpoint") or "").strip():
+        conflicts.append("model.checkpoint")
+    if str((spec.get("dub") or {}).get("source") or "").strip():
+        conflicts.append("dub")
+    if str((spec.get("audio") or {}).get("mode") or "none") not in {"", "none"}:
+        conflicts.append("audio")
+    if conflicts:
+        _add(
+            issues,
+            "V37_CONFLICT",
+            37,
+            "block",
+            f"超分不能与这些字段同时使用：{', '.join(conflicts)}",
+            field="upscale",
+            hint="独立超分不加载采样栈；移除这些残留字段后再试。",
+        )
 
 
 def _rule_ideogram(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]) -> None:

@@ -1836,7 +1836,7 @@ def test_blank_prompt_blocks_every_render_mode(mode: str, text: str) -> None:
     assert issue["ruleId"] == 35
 
 
-@pytest.mark.parametrize("mode", ["storyboard", "refmod", "replay", "dub"])
+@pytest.mark.parametrize("mode", ["storyboard", "refmod", "replay", "dub", "upscale"])
 def test_blank_prompt_is_ignored_by_promptless_modes(mode: str) -> None:
     spec = _spec(
         {
@@ -1846,6 +1846,7 @@ def test_blank_prompt_is_ignored_by_promptless_modes(mode: str) -> None:
             "refmod": {"outName": "hero"},
             "replay": {"from": "a.mp4"},
             "dub": {"source": "a.mp4"},
+            "upscale": {"source": "a.mp4"},
         }
     )
     assert "V35_PROMPT_REQUIRED" not in _codes(validate_spec(spec))
@@ -2262,3 +2263,110 @@ def test_missing_selected_text_encoder_blocks(tmp_path: Path) -> None:
     )
     assert issue["field"] == "model.textEncoder"
     assert issue["level"] == "block"
+
+
+def _upscale(**overrides):
+    raw = {
+        "mode": "upscale",
+        "upscale": {
+            "source": "D:/media/a.png",
+            "model": "D:/models/upscale_models/relayvsr_x2_lightx2v_int8_convrot.safetensors",
+            "vae": "D:/models/vae/relayvsr/relayvsr_flash_vae_x2_fp32.safetensors",
+            "scale": 2,
+        },
+    }
+    raw.update(overrides)
+    return prepare_spec(raw)[0]
+
+
+def _upscale_ctx(version: str = "0.6.1"):
+    return ValidationContext(
+        engine_version=version,
+        capabilities={
+            "version": version,
+            "flags": ["--seed", "--crf", "--pix-fmt", "--metadata", "--name"],
+            "upscaler": version in {"0.5.19", "0.5.20", "0.5.22", "0.6.1"},
+        },
+    )
+
+
+def test_upscale_missing_source_and_model_block() -> None:
+    spec = prepare_spec({"mode": "upscale"})[0]
+    codes = _codes(validate_spec(spec, _upscale_ctx()))
+    assert {"V37_SOURCE_REQUIRED", "V37_MODEL_REQUIRED"} <= codes
+
+
+def test_upscale_source_and_model_must_exist_and_be_media(tmp_path: Path) -> None:
+    source = tmp_path / "a.png"
+    source.write_bytes(b"png")
+    model = tmp_path / "up.safetensors"
+    model.write_bytes(b"w")
+    ok = prepare_spec(
+        {
+            "mode": "upscale",
+            "upscale": {"source": str(source), "model": str(model), "scale": 2},
+        }
+    )[0]
+    assert not [code for code in _codes(validate_spec(ok, _upscale_ctx())) if code.startswith("V37_")]
+
+    bad = prepare_spec(
+        {
+            "mode": "upscale",
+            "upscale": {"source": str(tmp_path / "nope.png"), "model": str(tmp_path / "nope.safetensors")},
+        }
+    )[0]
+    codes = _codes(validate_spec(bad, _upscale_ctx()))
+    assert {"V37_SOURCE_MISSING", "V37_MODEL_MISSING"} <= codes
+
+    audio = prepare_spec(
+        {"mode": "upscale", "upscale": {"source": str(tmp_path / "a.mp3"), "model": str(model)}}
+    )[0]
+    assert "V37_SOURCE_KIND" in _codes(validate_spec(audio, _upscale_ctx()))
+
+
+def test_upscale_scale_must_match_relayvsr_checkpoint(tmp_path: Path) -> None:
+    source = tmp_path / "a.png"
+    source.write_bytes(b"png")
+    model = tmp_path / "relayvsr_x4_int8_convrot.safetensors"
+    model.write_bytes(b"w")
+    spec = prepare_spec(
+        {"mode": "upscale", "upscale": {"source": str(source), "model": str(model), "scale": 2}}
+    )[0]
+    assert "V37_SCALE" in _codes(validate_spec(spec, _upscale_ctx()))
+
+
+def test_upscale_quant_noise_and_video_output(tmp_path: Path) -> None:
+    source = tmp_path / "a.mp4"
+    source.write_bytes(b"mp4")
+    model = tmp_path / "seedvr2_3b_int8_convrot.safetensors"
+    model.write_bytes(b"w")
+    spec = prepare_spec(
+        {
+            "mode": "upscale",
+            "upscale": {"source": str(source), "model": str(model), "scale": 2, "noise": 3, "quant": "w4a8"},
+            "output": {"name": "out.png"},
+        }
+    )[0]
+    codes = _codes(validate_spec(spec, _upscale_ctx()))
+    assert {"V37_QUANT", "V37_NOISE", "V37_VIDEO_OUTPUT"} <= codes
+
+
+def test_upscale_engine_gate_and_flag_allowlist(tmp_path: Path) -> None:
+    source = tmp_path / "a.png"
+    source.write_bytes(b"png")
+    model = tmp_path / "up.safetensors"
+    model.write_bytes(b"w")
+    spec = prepare_spec(
+        {"mode": "upscale", "upscale": {"source": str(source), "model": str(model), "scale": 2}}
+    )[0]
+    assert "V37_ENGINE" in _codes(validate_spec(spec, _upscale_ctx("0.5.18")))
+    assert "V37_ENGINE" not in _codes(validate_spec(spec, _upscale_ctx("0.5.19")))
+    assert "V27_FLAG_UNSUPPORTED" not in _codes(validate_spec(spec, _upscale_ctx("0.6.1")))
+
+
+def test_upscale_skips_h3_only_rules() -> None:
+    spec = prepare_spec({"mode": "upscale"})[0]
+    codes = _codes(validate_spec(spec, _upscale_ctx()))
+    for code in ("V03_FRAMES_GRID", "V04_DIM_MULTIPLE", "V05_OUTPUT_KIND", "V17_LOW_VRAM_INT4", "V14_LCM_NO_LORA"):
+        assert code not in codes, code
+    assert "V35_PROMPT_REQUIRED" not in codes
