@@ -21,6 +21,7 @@ ROLE_DIRS: dict[str, tuple[str, ...]] = {
     "lora": ("loras", "lora"),
     "refmod": ("refmods",),
     "latent_upscaler": ("latent_upscale_models",),
+    "upscale": ("upscale_models",),
 }
 ROLE_LABELS = {
     "diffusion": "DiT / Checkpoint",
@@ -29,6 +30,7 @@ ROLE_LABELS = {
     "lora": "LoRA",
     "refmod": "RefMod",
     "latent_upscaler": "潜空间放大器",
+    "upscale": "超分模型",
 }
 _PRECISION = re.compile(r"(nvfp4a8|nvfp4|w4a8|w4a4|int4|int8|bf16|fp16|fp32)", re.I)
 

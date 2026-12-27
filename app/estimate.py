@@ -52,6 +52,8 @@ def estimate_job(
     a green ``ok`` on a machine that can never render. The estimate is reported
     but its level is downgraded so the UI cannot read as "nearly there".
     """
+    if str(spec.get("mode") or "") == "upscale":
+        return _estimate_upscale(spec, vram_limit_mb=vram_limit_mb, gpu_supported=gpu_supported)
     out = spec.get("output") or {}
     sampling = spec.get("sampling") or {}
     quant = spec.get("quant") or {}
@@ -163,6 +165,44 @@ def estimate_job(
             "stage1Steps": stage1,
             "targetMegapixels": round(target_mp, 2),
         },
+    }
+
+
+#: Measured peaks (RTX 5090, tela 0.6.1): RelayVSR ~6.5 GiB, SeedVR2 3B ~18 GiB.
+_UPSCALE_WEIGHT_GB = {"relayvsr": 6.5, "seedvr2-3b": 18.4, "seedvr2-7b": 40.0}
+
+
+def _estimate_upscale(
+    spec: dict[str, Any], *, vram_limit_mb: int | None, gpu_supported: bool | None
+) -> dict[str, Any]:
+    block = spec.get("upscale") or {}
+    model = str(block.get("model") or "").lower()
+    if "seedvr2" in model:
+        vram_gb = _UPSCALE_WEIGHT_GB["seedvr2-7b"] if "7b" in model else _UPSCALE_WEIGHT_GB["seedvr2-3b"]
+        seconds = 70
+    else:
+        vram_gb = _UPSCALE_WEIGHT_GB["relayvsr"]
+        seconds = 3
+    notes = [
+        "超分估算基于实测区间：RelayVSR 约 6.5 GiB / 数秒，SeedVR2 3B 约 18 GiB / 一分钟级",
+        "估算值，实际取决于引擎实现、分辨率与显存碎片",
+    ]
+    level = "ok"
+    if vram_limit_mb and vram_limit_mb > 0:
+        limit_gb = vram_limit_mb / 1024
+        ratio = vram_gb / limit_gb
+        level = "block" if ratio > 1 else ("tight" if ratio > 0.85 else "ok")
+        if ratio > 1:
+            notes.append(f"估算峰值 {vram_gb:.1f} GB 超过显存 {limit_gb:.0f} GB，可能 OOM")
+    if gpu_supported is False:
+        level = "block"
+        notes.append("当前 GPU 架构不在 tela 支持范围，显存估算仅供参考，无法出片")
+    return {
+        "vramPeakMb": int(math.ceil(vram_gb * 1024)),
+        "seconds": seconds,
+        "level": level,
+        "notes": notes,
+        "basis": {"model": model or "relayvsr", "scale": block.get("scale")},
     }
 
 

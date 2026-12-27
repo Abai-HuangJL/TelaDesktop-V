@@ -192,6 +192,16 @@ def test_ideogram_mode_requires_no_manifest_models() -> None:
     assert required_model_ids(default_spec("ideogram"), _manifest()) == []
 
 
+def test_upscale_mode_requires_only_upscaler_models(tmp_path: Path) -> None:
+    manifest = load_manifest(Path(__file__).resolve().parent.parent / "resources" / "models" / "manifest.json")
+    default = default_spec("upscale")
+    needed = required_model_ids(default, manifest)
+    assert "upscale-relayvsr-x2" in needed
+    assert "upscale-relayvsr-vae-x2" in needed
+    assert all(mid.startswith("upscale-") for mid in needed)
+    assert "text-qwen3vl-32b-int4" not in needed
+
+
 def test_explicit_text_encoder_satisfies_the_text_role() -> None:
     spec = default_spec("t2v")
     spec["model"]["textEncoder"] = "D:/comfy/text_encoders/qwen3vl_32b_custom.safetensors"

@@ -212,6 +212,16 @@ def test_format_seconds() -> None:
     assert format_seconds(3700) == "1h01m"
 
 
+def test_estimate_upscale_is_seedvr2_or_relayvsr_based() -> None:
+    relay = {"mode": "upscale", "upscale": {"source": "D:/a.png", "model": "D:/m/relayvsr_x2_int8.safetensors"}}
+    seed = {"mode": "upscale", "upscale": {"source": "D:/a.png", "model": "D:/m/seedvr2_3b_int8_safetensors"}}
+    low = estimate_job(relay)
+    high = estimate_job(seed)
+    assert low["vramPeakMb"] > 0 and low["seconds"] > 0
+    assert high["vramPeakMb"] > low["vramPeakMb"]
+    assert any("超分" in note for note in low["notes"])
+
+
 def test_ideogram_estimate_uses_its_own_weight_table() -> None:
     base = {
         "output": {"frames": 1, "width": 1024, "height": 1024, "seed": 1},

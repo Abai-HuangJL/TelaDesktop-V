@@ -50,6 +50,37 @@ def required_model_ids(spec: dict[str, Any], manifest: dict[str, Any]) -> list[s
     # P1: Ideogram weights are a manual Hugging Face download, not a manifest pack.
     if mode == "ideogram":
         return []
+    if mode == "upscale":
+        block = spec.get("upscale") or {}
+        chosen = str(block.get("model") or "").strip()
+        chosen_vae = str(block.get("vae") or "").strip()
+        by_name: dict[str, str] = {}
+        for item in models:
+            if item.get("role") != "upscale":
+                continue
+            by_name[item["id"]] = item["id"]
+            by_name[str(item.get("fileName") or "")] = item["id"]
+            by_name[str(item.get("file") or "")] = item["id"]
+        needed_upscale: list[str] = []
+
+        def _upscale_id(value: str) -> str | None:
+            key = value.replace("\\", "/").rsplit("/", 1)[-1]
+            return by_name.get(value) or by_name.get(key)
+
+        if chosen:
+            mid = _upscale_id(chosen)
+            if mid:
+                needed_upscale.append(mid)
+        else:
+            for fallback in ("upscale-relayvsr-x2", "upscale-relayvsr-vae-x2"):
+                if fallback in by_name:
+                    needed_upscale.append(fallback)
+        if chosen_vae:
+            mid = _upscale_id(chosen_vae)
+            if mid:
+                needed_upscale.append(mid)
+        order = {item["id"]: index for index, item in enumerate(models)}
+        return sorted(set(needed_upscale), key=lambda mid: order.get(mid, 10**6))
     checkpoint = str((spec.get("model") or {}).get("checkpoint") or "").strip()
 
     needed: list[str] = []

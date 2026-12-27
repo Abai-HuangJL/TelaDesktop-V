@@ -29,7 +29,7 @@ DEFAULT_ENDPOINT = "https://huggingface.co"
 # different origin.
 VALID_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 VALID_REPO = re.compile(r"^[A-Za-z0-9][\w.-]*/[\w.-]+$")
-VALID_ROLES = {"diffusion", "text_encoder", "vae", "lora", "refmod"}
+VALID_ROLES = {"diffusion", "text_encoder", "vae", "lora", "refmod", "upscale"}
 
 
 class ManifestError(Exception):

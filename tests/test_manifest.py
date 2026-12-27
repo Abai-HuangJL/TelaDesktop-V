@@ -85,10 +85,29 @@ def test_bundled_manifest_targets_are_role_dirs() -> None:
         "vae_approx",
         "loras",
         "refmods",
+        "upscale_models",
     }
     for item in data["models"]:
         assert item["target"] in allowed, item
         assert "/" not in item["fileName"]
+
+
+def test_bundled_manifest_upscale_entries() -> None:
+    data = load_manifest(paths.models_manifest_path())
+    entries = [item for item in data["models"] if item["role"] == "upscale"]
+    assert len(entries) == 7
+    assert {item["id"] for item in entries} == {
+        "upscale-relayvsr-x2",
+        "upscale-relayvsr-x4",
+        "upscale-relayvsr-vae-x2",
+        "upscale-relayvsr-vae-x4",
+        "upscale-seedvr2-3b",
+        "upscale-seedvr2-7b-sharp",
+        "upscale-seedvr2-vae",
+    }
+    for item in entries:
+        assert item["optional"] is True
+        assert item["packs"] == []
 
 
 def test_parse_derives_file_name() -> None:

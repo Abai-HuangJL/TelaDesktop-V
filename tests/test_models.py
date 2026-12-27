@@ -267,6 +267,18 @@ def test_scan_groups_latent_upscaler_models(tmp_path: Path) -> None:
     assert catalog["roleLabels"]["latent_upscaler"] == "潜空间放大器"
 
 
+def test_scan_groups_upscale_models(tmp_path: Path) -> None:
+    root = tmp_path / "models"
+    name = "relayvsr_x2_lightx2v_int8_convrot.safetensors"
+    path = root / "upscale_models" / name
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"w")
+    catalog = scan_models(root)
+    assert catalog["roles"]["upscale"][0]["name"] == name
+    assert catalog["roles"]["upscale"][0]["role"] == "upscale"
+    assert catalog["roleLabels"]["upscale"] == "超分模型"
+
+
 def test_top_level_file_in_secondary_root_is_not_engine_resolvable(tmp_path: Path) -> None:
     """A bare name in a merged root is still outside TELA_MODELS."""
     primary = tmp_path / "primary"
