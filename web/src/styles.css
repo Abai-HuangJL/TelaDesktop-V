@@ -8256,6 +8256,31 @@ html[data-reduce-motion="true"] *::after {
   line-height: 1.45;
 }
 
+.upscale-preview {
+  margin: 10px 0 12px;
+  max-width: 100%;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--surface-2);
+}
+
+.upscale-preview img,
+.upscale-preview video {
+  display: block;
+  max-width: 100%;
+  max-height: 360px;
+  object-fit: contain;
+}
+
+.upscale-advanced {
+  margin-top: 10px;
+}
+
+.upscale-advanced summary {
+  cursor: pointer;
+  margin-bottom: 8px;
+}
+
 .command-preview {
   margin: 6px 0 0;
   padding: 10px 12px;

@@ -37,6 +37,7 @@ import { ToolsPage } from "./pages/Tools";
 import { RefModPage } from "./pages/RefMod";
 import { DubPage } from "./pages/Dub";
 import { InpaintPage } from "./pages/Inpaint";
+import { UpscalePage } from "./pages/Upscale";
 import { StoryboardHomePage } from "./pages/StoryboardHome";
 import { StoryboardRecentPage } from "./pages/StoryboardRecent";
 import { StoryboardPage } from "./pages/Storyboard";
@@ -270,6 +271,10 @@ export default function App() {
         return <DubPage onNavigate={navigate} />;
       case "inpaint":
         return <InpaintPage onNavigate={navigate} />;
+      case "upscale":
+        return (
+          <UpscalePage key={route.source ?? ""} initialSource={route.source ?? ""} onNavigate={navigate} />
+        );
       case "storyboard-home":
         return <StoryboardHomePage onNavigate={navigate} />;
       case "storyboard-recent":
