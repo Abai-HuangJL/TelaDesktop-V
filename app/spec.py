@@ -56,6 +56,7 @@ MAX_JSON_INT = 2**53 - 1
 _JSON_MAX_DEPTH = 64
 
 IDEOGRAM_MODE = "ideogram"
+UPSCALE_MODE = "upscale"
 
 MODE_IDS: tuple[str, ...] = (
     "ref2va-swap",
@@ -75,10 +76,11 @@ MODE_IDS: tuple[str, ...] = (
     "quantize",
     "replay",
     "dub",
+    "upscale",
 )
 
 IMAGE_MODES = frozenset({"image-16mp", "image-4-8mp"})
-VIDEO_MODES = frozenset(MODE_IDS) - IMAGE_MODES - {"refmod", "quantize", "dub", IDEOGRAM_MODE}
+VIDEO_MODES = frozenset(MODE_IDS) - IMAGE_MODES - {"refmod", "quantize", "dub", IDEOGRAM_MODE, UPSCALE_MODE}
 
 # Mode a fresh workbench opens on, and the fallback whenever a request omits
 # ``mode``. Kept as one constant so the UI (``web/src/lib/spec.ts``), the API
@@ -224,6 +226,15 @@ MODE_META: dict[str, dict[str, Any]] = {
         "inputs": ["dubSource"],
         "hidden": True,
     },
+    "upscale": {
+        "label": "图像/视频超分",
+        "description": "用超分模型放大图像或视频；视频保留帧率与音轨。",
+        "output": "png/mp4",
+        "p0": False,
+        "requires": ["upscaleSource"],
+        "inputs": ["upscaleSource"],
+        "hidden": True,
+    },
 }
 
 # ``inputs`` declares which material slots a mode actually consumes, so the
@@ -303,6 +314,20 @@ def infer_kind(path: str) -> str:
     return "image"
 
 
+#: Suffix-only classification for the independent upscale source. Unlike
+#: ``infer_kind`` (which treats anything unknown as an image for render
+#: defaults), upscale must tell "audio / unknown" apart so rule 37 can block it.
+def upscale_kind(path: Any) -> str:
+    suffix = Path(str(path or "")).suffix.lower()
+    if suffix in _IMAGE_EXTS:
+        return "image"
+    if suffix in _VIDEO_EXTS:
+        return "video"
+    if suffix in _AUDIO_EXTS:
+        return "audio"
+    return ""
+
+
 def _as_dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
@@ -380,6 +405,51 @@ def _as_float(value: Any, default: float) -> float:
 
 def _as_bool(value: Any, default: bool) -> bool:
     return value if isinstance(value, bool) else default
+
+
+def _normalize_upscale(raw: Any) -> dict[str, Any]:
+    data = _as_dict(raw)
+    # Keep scale / quant as given (only type-coerced): rule 37 must be able to
+    # report an out-of-range scale or unsupported quant instead of silently
+    # accepting a value the engine would reject. ``_upscale_token`` filters
+    # invalid modifiers out of argv so a bad draft still previews safely.
+    scale = _as_float(data.get("scale"), 2.0)
+    quant = _as_str(data.get("quant"), "").strip().lower()
+    color_fix = _as_str(data.get("colorFix"), "off").strip().lower()
+    if color_fix not in {"off", "lab", "wavelet", "adain"}:
+        color_fix = "off"
+
+    def optional_float(key: str) -> float | None:
+        value = data.get(key)
+        if value is None or value == "":
+            return None
+        return _as_float(value, 0.0)
+
+    def optional_int(key: str) -> int | None:
+        value = data.get(key)
+        if value is None or value == "":
+            return None
+        return _as_int(value, 0)
+
+    def non_negative(key: str) -> int:
+        return max(0, _as_int(data.get(key), 0))
+
+    return {
+        "source": _as_str(data.get("source"), "").strip(),
+        "model": _as_str(data.get("model"), "").strip(),
+        "vae": _as_str(data.get("vae"), "").strip(),
+        "scale": scale,
+        "quant": quant,
+        "detail": optional_float("detail"),
+        "colorFix": color_fix,
+        "noise": optional_float("noise"),
+        "seed": optional_int("seed"),
+        "tile": non_negative("tile"),
+        "tileOverlap": non_negative("tileOverlap"),
+        "batch": non_negative("batch"),
+        "overlap": non_negative("overlap"),
+        "interval": non_negative("interval"),
+    }
 
 
 def _normalize_inpaint(raw: Any) -> dict[str, Any]:
@@ -615,6 +685,22 @@ def _base_spec() -> dict[str, Any]:
         "extendFollowSource": False,
         "ideogram": {"snapback": "auto", "followRefSize": True},
         "dub": {"source": ""},
+        "upscale": {
+            "source": "",
+            "model": "",
+            "vae": "",
+            "scale": 2,
+            "quant": "",
+            "detail": None,
+            "colorFix": "off",
+            "noise": None,
+            "seed": None,
+            "tile": 0,
+            "tileOverlap": 0,
+            "batch": 0,
+            "overlap": 0,
+            "interval": 0,
+        },
         "viggle": {"pins": "", "keyframeUntil": None, "remake": False},
         "advanced": {"extraArgs": []},
     }
@@ -716,6 +802,16 @@ def default_spec(mode: str = DEFAULT_MODE) -> dict[str, Any]:
         )
         spec["audio"] = {"mode": "none", "path": ""}
         spec["quant"] = {"dit": "int8", "text": "int8"}
+    elif mode == UPSCALE_MODE:
+        # Independent super-resolution: no sampler, no prompt, no geometry. The
+        # source kind decides frames (1 for stills, 0 placeholder for video) in
+        # ``prepare_spec``; drop geometry so the 32-snap logic never invents a
+        # ``--width`` / ``--height`` the engine would treat as an override.
+        out = spec["output"]
+        for key in ("durationS", "aspect", "megapixels", "size", "width", "height"):
+            out.pop(key, None)
+        out.update({"frames": 0, "metadata": "none"})
+        spec["audio"] = {"mode": "none", "path": ""}
     elif mode == "refmod":
         # A RefMod is a single encoded artefact, not a clip: frames/duration on
         # ``output`` are irrelevant. ``refmod.frames`` is the number of frames
@@ -854,6 +950,45 @@ def prepare_spec(raw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     spec["specVersion"] = SPEC_VERSION
     spec["mode"] = mode
     is_ideogram = mode == IDEOGRAM_MODE
+
+    if mode == UPSCALE_MODE:
+        spec = _base_spec()
+        spec["specVersion"] = SPEC_VERSION
+        spec["mode"] = mode
+        spec["upscale"] = _normalize_upscale(raw.get("upscale"))
+        out_raw = _as_dict(raw.get("output"))
+        out = spec["output"]
+        out.update(
+            {
+                "dir": _as_str(out_raw.get("dir"), ""),
+                "name": _as_str(out_raw.get("name"), ""),
+                "nameTemplate": _as_str(out_raw.get("nameTemplate"), "")[:120],
+                "seed": min(max(_as_int(out_raw.get("seed"), -1), -MAX_SEED), MAX_SEED),
+                "crf": min(max(_as_int(out_raw.get("crf"), 16), 0), MAX_CRF),
+                "pixFmt": _as_str(out_raw.get("pixFmt"), "yuv420p"),
+                # Upscale writes a fresh PNG/MP4; embedding RenderSpec would make
+                # "载入内嵌参数" land on a mode the engine cannot replay yet.
+                "metadata": "none",
+            }
+        )
+        out["frames"] = 1 if upscale_kind(spec["upscale"]["source"]) == "image" else 0
+        # No geometry: the engine derives the output size from the source and
+        # the upscale factor. Leaving base defaults here would make the preview
+        # look like a size override.
+        for key in ("aspect", "megapixels", "size", "width", "height", "durationS"):
+            out.pop(key, None)
+        # The independent upscaler never loads the sampler; clearing these keeps a
+        # stray H3 value from leaking into future rule checks.
+        spec["sampling"] = {
+            "sampler": "",
+            "steps": 0,
+            "cfg": 1.0,
+            "shift": "",
+            "knots": "",
+            "guidance": "",
+            "slg": "",
+        }
+        return _json_safe(spec), issues
 
     engine = _as_dict(spec.get("engine"))
     spec["engine"] = {"version": _as_str(engine.get("version"), "")}

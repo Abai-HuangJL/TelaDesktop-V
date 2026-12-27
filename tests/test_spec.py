@@ -95,7 +95,7 @@ def test_every_mode_declares_which_material_slots_it_uses() -> None:
     """The workbench hides slots a mode does not consume, so ``inputs`` must be
     present for all modes and only name slots the UI knows how to render.
     """
-    allowed = {"refs", "frames", "dubSource"}
+    allowed = {"refs", "frames", "dubSource", "upscaleSource"}
     for mode in MODE_IDS:
         inputs = MODE_META[mode].get("inputs")
         assert isinstance(inputs, list), f"{mode} is missing inputs"
@@ -1013,3 +1013,83 @@ def test_storyboard_max_shots_follows_the_engine_version(
     engine_version: str | None, expected: int
 ) -> None:
     assert storyboard_max_shots(engine_version) == expected
+
+
+def test_default_spec_upscale_is_hidden_and_single_owner() -> None:
+    from app.spec import upscale_kind
+
+    spec = default_spec("upscale")
+    assert spec["mode"] == "upscale"
+    assert spec["upscale"] == {
+        "source": "",
+        "model": "",
+        "vae": "",
+        "scale": 2,
+        "quant": "",
+        "detail": None,
+        "colorFix": "off",
+        "noise": None,
+        "seed": None,
+        "tile": 0,
+        "tileOverlap": 0,
+        "batch": 0,
+        "overlap": 0,
+        "interval": 0,
+    }
+    assert spec["output"]["frames"] == 0
+    assert spec["prompt"]["text"] == ""
+    assert spec["audio"] == {"mode": "none", "path": ""}
+    assert MODE_META["upscale"]["hidden"] is True
+    assert MODE_META["upscale"]["inputs"] == ["upscaleSource"]
+    assert "upscale" not in VIDEO_MODES
+    assert "upscale" not in IMAGE_MODES
+    assert upscale_kind("a.png") == "image"
+    assert upscale_kind("a.MP4") == "video"
+    assert upscale_kind("a.mp3") == "audio"
+    assert upscale_kind("a.txt") == ""
+
+
+def test_prepare_upscale_drops_h3_fields_and_keeps_geometry() -> None:
+    spec, _issues = prepare_spec(
+        {
+            "mode": "upscale",
+            "upscale": {"source": "D:/media/clip.mp4", "model": "D:/m/up.safetensors", "scale": 3},
+            "model": {"checkpoint": "h3.safetensors", "preset": "default.txt", "loras": [{"path": "a"}]},
+            "refs": [{"kind": "image", "path": "D:/refs/a.png"}],
+            "firstFrame": "D:/frames/a.png",
+            "lastFrame": "D:/frames/b.png",
+            "sampling": {"sampler": "euler", "steps": 25, "cfg": 3.0},
+            "latentUpscale": {"enabled": True, "model": "up.safetensors"},
+            "audio": {"mode": "generate", "path": ""},
+            "output": {"frames": 73, "durationS": 5, "width": 1920, "height": 1080, "dir": "D:/out", "name": "x.mp4"},
+        }
+    )
+    assert spec["upscale"]["source"] == "D:/media/clip.mp4"
+    assert spec["upscale"]["scale"] == 3
+    assert spec["output"]["frames"] == 0
+    assert "durationS" not in spec["output"]
+    assert spec["output"].get("width") is None and spec["output"].get("height") is None
+    assert spec["output"]["dir"] == "D:/out"
+    assert spec["output"]["name"] == "x.mp4"
+    assert spec["model"]["checkpoint"] == ""
+    assert spec["model"]["loras"] == []
+    assert spec["refs"] == []
+    assert spec["firstFrame"] == "" and spec["lastFrame"] == ""
+    assert spec["sampling"] == {"sampler": "", "steps": 0, "cfg": 1.0, "shift": "", "knots": "", "guidance": "", "slg": ""}
+    assert spec["latentUpscale"]["enabled"] is False
+    assert spec["audio"] == {"mode": "none", "path": ""}
+
+
+def test_prepare_upscale_image_source_forces_one_frame() -> None:
+    spec, _issues = prepare_spec(
+        {"mode": "upscale", "upscale": {"source": "D:/media/a.png"}, "output": {"frames": 73}}
+    )
+    assert spec["output"]["frames"] == 1
+
+
+def test_prepare_upscale_clears_a_stale_prompt() -> None:
+    spec, _issues = prepare_spec(
+        {"mode": "upscale", "upscale": {"source": "D:/media/a.png"}, "prompt": {"text": "hello", "negative": "x"}}
+    )
+    assert spec["prompt"]["text"] == ""
+    assert spec["prompt"]["negative"] == ""
