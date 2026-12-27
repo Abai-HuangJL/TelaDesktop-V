@@ -102,7 +102,12 @@ export function Sidebar({
         (route.name === "tools" ||
           route.name === "storyboard" ||
           route.name === "storyboard-home" ||
-          route.name === "storyboard-recent")) ||
+          route.name === "storyboard-recent" ||
+          route.name === "prompt-assistant" ||
+          route.name === "refmod" ||
+          route.name === "dub" ||
+          route.name === "inpaint" ||
+          route.name === "upscale")) ||
       (item.key === "settings" && route.name === "settings") ||
       (item.key === "overview" && route.name === "overview");
     const content = (

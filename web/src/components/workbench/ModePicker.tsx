@@ -22,6 +22,10 @@ import { Spinner } from "../ui";
 // `inpaint` is absent for the same reason: it needs a canvas/mask editor (large
 // preview, frame grabbing, mask overlay, before/after compare) that the
 // two-column workbench cannot host. It lives at `#/tools/inpaint`.
+//
+// `upscale` is absent for the same reason: standalone super-resolution is its
+// own tool page (`#/tools/upscale`) with a source preview and model card the
+// workbench has no fields for.
 const GROUPS: { title: string; ids: string[] }[] = [
   { title: "核心模式", ids: ["t2v", "i2v", "fl2va-keyframes", "ref2va-multi", "image-16mp", "image-4-8mp", "ideogram"] },
   { title: "扩展视频", ids: ["ref2va-swap", "long-video", "pih3-fast"] },

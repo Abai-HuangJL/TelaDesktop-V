@@ -174,6 +174,8 @@ export interface Capabilities {
   unprunedCheckpoints?: boolean;
   /** The engine advertises the Ideogram 4.6 mode. */
   ideogram?: boolean;
+  /** 0.5.19+: standalone `--upscaler` super-resolution. */
+  upscaler?: boolean;
   /** Model families the engine can render (e.g. `h3`, `ideogram4`). */
   modelFamilies?: string[];
   /** Maximum shots per storyboard accepted by the engine. */
@@ -945,6 +947,23 @@ export interface Spec {
   extendFollowSource?: boolean;
   /** ``--dub`` source video; audio is regenerated, video is stream-copied. */
   dub?: { source: string };
+  /** Hidden upscale mode: image/video super-resolution source and model. */
+  upscale?: {
+    source: string;
+    model: string;
+    vae: string;
+    scale: number;
+    quant: string;
+    detail: number | null;
+    colorFix: string;
+    noise: number | null;
+    seed: number | null;
+    tile: number;
+    tileOverlap: number;
+    batch: number;
+    overlap: number;
+    interval: number;
+  };
   viggle: { pins: string; keyframeUntil: number | null; remake: boolean };
   advanced: { extraArgs: string[] };
 }
@@ -985,6 +1004,8 @@ export interface SpecModeMeta {
    * hides the 素材槽 card entirely.
    */
   inputs: string[];
+  /** Hidden modes (replay / dub / upscale) are not offered in the mode picker. */
+  hidden?: boolean;
 }
 
 /* ------------------------------------------------------------------ */

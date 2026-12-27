@@ -23,6 +23,7 @@ export type Route =
   | { name: "refmod" }
   | { name: "dub" }
   | { name: "inpaint" }
+  | { name: "upscale"; source?: string }
   /** 故事板工具入口（二级页面）：新建 / 最近两个入口。 */
   | { name: "storyboard-home" }
   /** 最近的故事板列表（二级页面）。 */
@@ -36,7 +37,10 @@ export type Route =
   | { name: "notfound"; hash: string };
 
 export function parseHash(hash: string): Route {
-  const clean = hash.replace(/^#/, "") || "/";
+  const raw = hash.replace(/^#/, "") || "/";
+  const queryIndex = raw.indexOf("?");
+  const query = queryIndex >= 0 ? new URLSearchParams(raw.slice(queryIndex + 1)) : null;
+  const clean = queryIndex >= 0 ? raw.slice(0, queryIndex) || "/" : raw;
   const parts = clean.split("/").filter(Boolean);
   if (parts.length === 0) return { name: "overview" };
   if (parts[0] === "audio") {
@@ -71,6 +75,7 @@ export function parseHash(hash: string): Route {
     if (parts[1] === "refmod") return { name: "refmod" };
     if (parts[1] === "dub") return { name: "dub" };
     if (parts[1] === "inpaint") return { name: "inpaint" };
+    if (parts[1] === "upscale") return { name: "upscale", source: query?.get("source") ?? "" };
     return { name: "tools" };
   }
   if (parts[0] === "settings") return { name: "settings", tab: parts[1] || "general" };
@@ -120,6 +125,12 @@ export function storyboardHash(id = ""): string {
 /** Localized inpaint / FaceFix tool. */
 export function inpaintHash(): string {
   return "#/tools/inpaint";
+}
+
+/** Image / video super-resolution tool. `source` pre-fills the source field. */
+export function upscaleHash(source?: string): string {
+  const path = (source ?? "").trim();
+  return path ? `#/tools/upscale?source=${encodeURIComponent(path)}` : "#/tools/upscale";
 }
 
 export function useRoute(): { route: Route; navigate: (hash: string) => void } {

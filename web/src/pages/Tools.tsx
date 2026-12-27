@@ -1,5 +1,5 @@
-import { Clapperboard, Layers, Mic, Paintbrush, Wand2, Wrench } from "lucide-react";
-import { STORYBOARD_HOME_HASH } from "../lib/router";
+import { Clapperboard, Layers, Maximize2, Mic, Paintbrush, Wand2, Wrench } from "lucide-react";
+import { STORYBOARD_HOME_HASH, upscaleHash } from "../lib/router";
 import {
   Badge,
   Button,
@@ -13,7 +13,7 @@ import {
  * 新建故事板 / 最近的故事板 are the storyboard tool's second-level pages.
  */
 export function ToolsPage({ onNavigate }: { onNavigate: (hash: string) => void }) {
-  usePageMeta("创作工具", "故事板、提示词助手、RefMod、配音与局部重绘");
+  usePageMeta("创作工具", "故事板、提示词助手、RefMod、配音、局部重绘与超分");
 
   return (
     <div className="page">
@@ -108,6 +108,22 @@ export function ToolsPage({ onNavigate }: { onNavigate: (hash: string) => void }
               用遮罩指定重绘区域；可配合 FaceFix 裁剪放大、保留原音轨，并在完成后对比原画与结果。
             </p>
             <Button variant="secondary" size="sm" onClick={() => onNavigate("#/tools/inpaint")}>
+              打开工具
+            </Button>
+          </CardBody>
+        </Card>
+
+        <Card className="tool-card">
+          <CardBody>
+            <div className="row gap-2">
+              <Maximize2 size={18} />
+              <h3>图像 / 视频超分</h3>
+              <Badge tone="success">可用</Badge>
+            </div>
+            <p className="muted small">
+              用 RelayVSR / SeedVR2 放大图像或视频；视频保留帧率与音轨。可从任务产物或作品库直接带入。
+            </p>
+            <Button variant="secondary" size="sm" onClick={() => onNavigate(upscaleHash())}>
               打开工具
             </Button>
           </CardBody>
