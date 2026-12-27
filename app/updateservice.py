@@ -216,6 +216,7 @@ class AppUpdateService:
             prepared["script"],
             log_path=prepared.get("log"),
             run_id=str(prepared.get("runId") or ""),
+            helper=prepared,
         )
         self._set(
             state="installing",

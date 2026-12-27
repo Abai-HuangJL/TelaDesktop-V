@@ -2,26 +2,33 @@
 
 本文件面向在此仓库工作的 AI 编码代理。开始修改前先读：
 
-1. `README.md` —— 用户向说明、开发/测试/打包命令、目录与数据布局、功能列表、协议与上游依赖。
+1. `README.md` —— 用户向说明、安装/开发/测试/打包命令、协议与上游依赖；目录与数据见 `docs/directory.md`，功能清单见 `docs/feature-list.md`。
 2. `docs/api.md` —— 本地 API 端点表、鉴权、错误信封与 SSE 事件（改端点时同步这里）。
 3. `docs/usage.md` —— 工作台、队列、引擎更新、启动排障与已知限制。
 4. `design.md` —— 架构、数据布局、引擎安装算法与 M0–M6 里程碑（约 112 KB，建议用 `grep` + 分段 `read`）。
 5. `features.md` —— 产品功能清单与 MVP 边界。
 
-当前仓库处于 **M0–M4 已交付、M5 故事板与 RefMod 已交付、M6 提示词助手与 `tela serve` 控制台已交付、提示词库 C07 与 RefMod F05 已交付（`0.10.0`）、M7 客户端自更新已交付、任务详情采样预览已交付（`0.10.1`）、素材槽「从作品库选」与提示词助手「素材理解」已交付（`0.10.2`）、受管引擎升级到 **tela 0.5.22** 并完成全部适配（`0.11.0`）、SelfLift 潜空间放大接入（`0.12.0`）、任务详情升级为 TAEH3 实时预览（`0.12.1`，ANSI / Kitty 双通道，含模型下载代理修复重打包）、未剪枝 Comfy-Org 检查点直接加载（`0.12.2`，tela 0.5.21+）、**同版本重打包补配音提示词规范与配音页 AI 优化（`0.12.2`）**、**局部重绘 / FaceFix（0.13.0）**、**模型网盘链接与 AI 优化输出语言（0.13.1）**、**采样预览卡顿恢复（0.13.2）**、**极简生成（0.14.0）**、**本地 API 鉴权重构与局域网访问 UI（`0.14.0` 同版本重打包）**、**素材拖拽 / 提示词 @ 引用 / 引用标签着色 / 点击素材插入（`0.15.0`）**、**MV 制作（`0.16.0`）**、**MV 修订与参考图请求体积控制（`0.16.1`）**、**Ideogram 4.6 与 tela 0.6.1 适配（`0.19.0`）**，版本 **`0.19.0`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
+当前仓库处于 **M0–M4 已交付、M5 故事板与 RefMod 已交付、M6 提示词助手与 `tela serve` 控制台已交付、提示词库 C07 与 RefMod F05 已交付（`0.10.0`）、M7 客户端自更新已交付、任务详情采样预览已交付（`0.10.1`）、素材槽「从作品库选」与提示词助手「素材理解」已交付（`0.10.2`）、受管引擎升级到 **tela 0.5.22** 并完成全部适配（`0.11.0`）、SelfLift 潜空间放大接入（`0.12.0`）、任务详情升级为 TAEH3 实时预览（`0.12.1`，ANSI / Kitty 双通道，含模型下载代理修复重打包）、未剪枝 Comfy-Org 检查点直接加载（`0.12.2`，tela 0.5.21+）、**同版本重打包补配音提示词规范与配音页 AI 优化（`0.12.2`）**、**局部重绘 / FaceFix（0.13.0）**、**模型网盘链接与 AI 优化输出语言（0.13.1）**、**采样预览卡顿恢复（0.13.2）**、**极简生成（0.14.0）**、**本地 API 鉴权重构与局域网访问 UI（`0.14.0` 同版本重打包）**、**素材拖拽 / 提示词 @ 引用 / 引用标签着色 / 点击素材插入（`0.15.0`）**、**MV 制作（`0.16.0`）**、**MV 修订与参考图请求体积控制（`0.16.1`）**、**Ideogram 4.6 与 tela 0.6.1 适配（`0.19.0`）**、**客户端自动更新启动修复（`0.19.1`）**，版本 **`0.19.1`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
+
+**客户端自动更新 `WinError 2` 修复已交付（`0.19.1`）**：`app/updater.py` 的 `launch_apply()` 不再把裸名 `powershell.exe` 交给 `CreateProcess`，改由 `powershell_candidates()` 解析绝对路径（`TELA_POWERSHELL` → `%SystemRoot%\Sysnative|System32\WindowsPowerShell\v1.0\powershell.exe` → `PATH` → `pwsh.exe` → Program Files PowerShell 7）并逐个尝试；一个 PowerShell 都找不到时，`prepare_apply()` 额外写出的 `apply-update.cmd` 由 `%ComSpec% /d /c call ...` 启动（setup / exe / log / pid / runId 走命令行参数，批处理文件自身纯 ASCII），同样等待旧进程退出 → `安装包 /S` → 重新启动；`tasklist` 查询失败按「仍在运行」处理，120 秒超时中止。安装目录不可用（UNC / 已删除）时改从 Windows 目录重试；全部失败时错误详情列出每次尝试的启动器、工作目录与原因；启动握手不变。测试见 `tests/test_updater.py`。
 
 **Ideogram 4.6 与 tela 0.6.1 适配已交付（`0.19.0`）**：新增单一 `ideogram` 图像模式（0 张参考 = 文生图，1–3 张图片参考 = 编辑，PNG 单帧、无音频），支持 `--snapback auto/on/off` 与 `followRefSize`；规则 36（`V36_*`）覆盖引擎 / 家族 / 采样 / CFG / 负面提示词 / 步数 / DiT 量化 / 参考图 / 视频字段 / 尺寸 / 输出；模型扫描与 doctor 识别 `ideogram4` 家族（`ideogram4` 检查点 + `qwen3vl_8b*` 文本编码器 + `flux2*vae*`），能力探测新增 `ideogram` / `modelFamilies` / `storyboardMaxShots`（`CAPABILITY_PROBE_VERSION=5`）；0.6.1 起 H3 故事板 `--shots` 上限 64 镜、`V22_MODEL_NAME_MISMATCH` / `V22_MODEL_ROOT_SCOPE` 由 block 降为 warn（模型解析还会回退到 `COMFYUI_MODELS` 与 Hugging Face 缓存）；工作台可选 text-encoder（主模型根或 ComfyUI 只读目录，显式 `--text-encoder`，留空自动查找）；Ideogram 任务的采样预览卡隐藏（引擎 only 报步数、不输出预览帧）；模型下载中心不代下 gated 的 Ideogram 权重，只提供手动 `huggingface-cli` 指引。
 
-**验证状态（2026-12-26，Ideogram 4.6 / 引擎 0.6.1 适配，`0.19.0`，分支 `main`；同版本重打包含工作台生成模式分组下拉）**：`pytest` **1559 passed**；`tsc --noEmit` 0 error；`pnpm build` 通过（1806 modules，bundle `index-8bAgXfWP.js` 995,106 B / `index-BCcI3-N8.css` 138,186 B）；`build.ps1 -Version 0.19.0` 完整流水线通过（前端、PyInstaller、冒烟、NSIS）；`python -m app.main --smoke-test` 通过（`version 0.19.0`）；安装包 `dist\TelaDesktop-Setup-0.19.0.exe` 24,144,825 B，SHA256 `2325B4CA2FCAF12BC3553FF90B067CEDEB3B1FEDA207F3C0AF9DE7410A7B1068`（`F:\TelaStudio-发布` 同哈希）。**未在真实 tela 0.6.1 引擎与 gated Ideogram 权重上执行真机验收**（本机应用未激活 0.6.1 引擎，且无 Ideogram 权重）；空/假引擎下的能力探测、doctor 夹具、命令白名单、规则 36、故事板上限、V22 降级与 h3Ready 判定均有自动化测试覆盖。
+**验证状态（2026-12-27，客户端自动更新启动修复，`0.19.1`，分支 `main`）**：`pytest` **1566 passed**（新增 7 条更新助手测试）；`tsc --noEmit` 0 error（未改前端）；`build.ps1 -Version 0.19.1 -SkipWeb` 完整流水线通过（版本校验、PyInstaller、冒烟、NSIS）；冒烟 `/api/health` 为 `version 0.19.1`；安装包 `dist\TelaDesktop-Setup-0.19.1.exe` 24,148,735 B，SHA256 `14D50879FB843F78689FF9F4E4BC9986F7E2688D5E46CE7441DDDC942B7AA7AE`（`F:\TelaStudio-发布` 同哈希）。本机真实启动验证：`launch_apply()` 解析到 PowerShell 绝对路径并跑通握手与假 setup；生成的 `apply-update.cmd` 在真实 `cmd.exe` 下同样握手并执行假 setup / 重启（`tasklist` 查询在当前沙箱被拒，按仍在运行处理的分支由单元/代码审查覆盖）。
+
+- 产物（2026-12-27，**`0.19.1`** 客户端自动更新启动修复；`build.ps1 -Version 0.19.1 -SkipWeb` 流水线通过、冒烟 `version 0.19.1`；未内置引擎）：
+  - `dist\TelaDesktop-Setup-0.19.1.exe` —— NSIS 安装包（24,148,735 字节，FileVersion/ProductVersion `0.19.1`，SHA256 `14D50879FB843F78689FF9F4E4BC9986F7E2688D5E46CE7441DDDC942B7AA7AE`）。
+  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.19.1.exe` —— 工作区外发布副本（SHA256 与本次构建相同）。GitHub Release 由维护者发布；已在 0.19.0 及更早版本的用户需手动安装一次本版本以取得新的更新启动逻辑。
+- 验证状态（`0.19.0` Ideogram 4.6 / 引擎 0.6.1 适配，2026-12-26）：`pytest` **1559 passed**；`tsc --noEmit` 0 error；`pnpm build` 通过（1806 modules，bundle `index-8bAgXfWP.js` 995,106 B / `index-BCcI3-N8.css` 138,186 B）；`build.ps1 -Version 0.19.0` 完整流水线通过（前端、PyInstaller、冒烟、NSIS）；`python -m app.main --smoke-test` 通过（`version 0.19.0`）；安装包 `dist\TelaDesktop-Setup-0.19.0.exe` 24,144,825 B，SHA256 `2325B4CA2FCAF12BC3553FF90B067CEDEB3B1FEDA207F3C0AF9DE7410A7B1068`（`F:\TelaStudio-发布` 同哈希）。**未在真实 tela 0.6.1 引擎与 gated Ideogram 权重上执行真机验收**（本机应用未激活 0.6.1 引擎，且无 Ideogram 权重）；空/假引擎下的能力探测、doctor 夹具、命令白名单、规则 36、故事板上限、V22 降级与 h3Ready 判定均有自动化测试覆盖。
 
 ---
 
-## 1. 当前状态（2026-12-26）
+## 1. 当前状态（2026-12-27）
 
 > 逐条交付记录、历史验证日志与每次构建的细节已归档到 `docs/history.md`。
 > 这里只保留「现在是怎样」和必须遵守的约束。
 
-- 应用版本：`0.19.0`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。0.10.0 发布提示词库 C07 与 RefMod F05；0.10.1 补任务详情采样预览（低清 PNG）与预览控件居中；0.10.2 补素材槽「从作品库选」与提示词助手「素材理解」；0.11.0 把受管/推荐引擎升到 **tela 0.5.22**，并一并交付引擎适配复核修复、故事板串接与 per-shot 参考（Task 0）、`:prompt`、RenderSpec 复现/回放、guidance/slg/dial、extend 续写与 dub 配音（Task 1–5）；0.12.0 接入 tela 0.5.20+ 的 SelfLift 两段式 `--latent-upscaler` 与规则 33（`V33`）；0.12.1 把任务详情采样预览升级为 tela 0.5.22 的 TAEH3 实时预览（4 fps、ANSI / Kitty 双通道、可下载解码器、缺解码器回退 linear），并在同版本重打包中修复代理导致的模型下载失败（无 scheme 代理自动补 `http://`、SOCKS 支持 socksio、未知异常带真实原因）；0.12.2 支持 tela 0.5.21+ 直接加载未剪枝 Comfy-Org H3 检查点（布局探测 / 引擎版本门 / `quant.dit` 对齐 / 入队前拦截），并在同版本重打包中补 `--dub` 配音提示词规范（`docs/usage.md` §配音）、`builtin:dub` 模板与配音页「AI 优化」（`app/prompt_dub.py`）；0.13.0 交付局部重绘 / FaceFix（`#/tools/inpaint` 入口、`app/inpaint.py`、规则 34（`V34`）、`POST /api/inpaint/mask`、`probe_video` 返回 `hasAudio`、`inpaint` 从工作台模式选择器移除），`build.ps1` 与 `installer.nsi` 的 UTF-8 BOM 已检查恢复；0.13.1 在资产页「导入模型文件」区块增加 tela 官方与 MiniMax H3 基础模型夸克网盘链接，并为所有 AI 优化（H3 / 配音 / FaceFix）增加输出语言（中文 / English）与设置默认值，`meta.outputLanguage` 回显；同版本重打包把语言选择收进生成按钮旁的下拉框、素材理解单独加语言下拉、本地 llama.cpp 增加 mmproj 文件选择并修掉表单底部的孤立「0」；0.13.2 修复采样预览卡顿后停在静帧且无法恢复的问题（`usePreviewCanvas` 单飞取帧、预览端点读入内存返回、`job.preview` 按 `seq` 单调合并）。
+- 应用版本：`0.19.1`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。0.19.1 修复客户端自更新启动：PowerShell 绝对路径解析 + `cmd.exe` 批处理助手兜底（见上方说明）。0.10.0 发布提示词库 C07 与 RefMod F05；0.10.1 补任务详情采样预览（低清 PNG）与预览控件居中；0.10.2 补素材槽「从作品库选」与提示词助手「素材理解」；0.11.0 把受管/推荐引擎升到 **tela 0.5.22**，并一并交付引擎适配复核修复、故事板串接与 per-shot 参考（Task 0）、`:prompt`、RenderSpec 复现/回放、guidance/slg/dial、extend 续写与 dub 配音（Task 1–5）；0.12.0 接入 tela 0.5.20+ 的 SelfLift 两段式 `--latent-upscaler` 与规则 33（`V33`）；0.12.1 把任务详情采样预览升级为 tela 0.5.22 的 TAEH3 实时预览（4 fps、ANSI / Kitty 双通道、可下载解码器、缺解码器回退 linear），并在同版本重打包中修复代理导致的模型下载失败（无 scheme 代理自动补 `http://`、SOCKS 支持 socksio、未知异常带真实原因）；0.12.2 支持 tela 0.5.21+ 直接加载未剪枝 Comfy-Org H3 检查点（布局探测 / 引擎版本门 / `quant.dit` 对齐 / 入队前拦截），并在同版本重打包中补 `--dub` 配音提示词规范（`docs/usage.md` §配音）、`builtin:dub` 模板与配音页「AI 优化」（`app/prompt_dub.py`）；0.13.0 交付局部重绘 / FaceFix（`#/tools/inpaint` 入口、`app/inpaint.py`、规则 34（`V34`）、`POST /api/inpaint/mask`、`probe_video` 返回 `hasAudio`、`inpaint` 从工作台模式选择器移除），`build.ps1` 与 `installer.nsi` 的 UTF-8 BOM 已检查恢复；0.13.1 在资产页「导入模型文件」区块增加 tela 官方与 MiniMax H3 基础模型夸克网盘链接，并为所有 AI 优化（H3 / 配音 / FaceFix）增加输出语言（中文 / English）与设置默认值，`meta.outputLanguage` 回显；同版本重打包把语言选择收进生成按钮旁的下拉框、素材理解单独加语言下拉、本地 llama.cpp 增加 mmproj 文件选择并修掉表单底部的孤立「0」；0.13.2 修复采样预览卡顿后停在静帧且无法恢复的问题（`usePreviewCanvas` 单飞取帧、预览端点读入内存返回、`job.preview` 按 `seq` 单调合并）。
 - 已完成（M0–M4 + M5 故事板 + M5 RefMod + M6 提示词助手 + M6 平台化 · serve + M7 客户端自更新；逐条细节见 `docs/history.md`）：
   - **M0 外壳**：WebView2 桌面壳（失败降级到浏览器）、FastAPI 本地 API（会话 Cookie / Origin 白名单 / CSP / 单实例 / 日志 / SSE）、GPU 与 `tela doctor --json` 检测、设置与诊断包、PyInstaller onedir + NSIS 安装包。
   - **M1 建模与运行**：Spec 归一化与硬约束校验、`#/generate` 工作台（素材槽 / 六段式提示词 / 参数 / 校验 / 命令预览 / 草稿）、串行 JobRunner（子进程 + Job Object + 取消兜底）、`#/queue` 队列与失败诊断、`#/library` 作品库索引与一键复现。
@@ -196,7 +203,9 @@ design.md                架构与里程碑（权威设计文档）
 features.md              功能清单与产品边界
 docs/api.md              本地 API 端点表、鉴权、错误信封、SSE 事件
 docs/usage.md            工作台/队列/引擎更新说明、启动排障、已知限制
-README.md                用户向说明、开发/测试/打包、目录与数据、功能列表、协议
+README.md                用户向说明、开发/测试/打包、协议
+docs/directory.md        源码结构、前端路由、安装后的数据布局、模型根与引擎读取规则
+docs/feature-list.md     功能清单（已完成 / 计划中 / 明确不做）与已知限制
 ```
 
 ### 前端路由

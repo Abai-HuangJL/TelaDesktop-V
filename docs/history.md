@@ -16,6 +16,56 @@
 
 ---
 
+## README 界面预览改为文章配图（2026-12-27）
+
+> 从微信公众号文章《Tela Desktop：不用再背 tela 参数的 Windows 工作台》
+> （<https://mp.weixin.qq.com/s/lt8SvaLPfLlnQPyVun-2dw>）提取 9 张 2138×1337 截图（原图），存到
+> `docs/previews/`：`workbench-draft.png`、`engine.png`、`dependencies.png`、`validation.png`、
+> `queue.png`、`minimal.png`、`mv.png`、`workbench-output.png`、`tools.png`。README 的「界面预览」
+> 改为每行 3 列的表格并配中文说明；旧的 `docs/preview.png` 与第一张图完全相同，已移除。
+
+---
+
+## README 精简与文档拆分（2026-12-27）
+
+> README 的「目录与数据」「功能列表」两节移出为独立文档：`docs/directory.md`（源码结构、
+> 前端路由、安装后的数据布局、模型根与引擎读取规则）与 `docs/feature-list.md`（功能清单与
+> 已知限制）；README 只保留指向两份文档的短链接与文档导航。`AGENTS.md`、`design.md`、
+> `features.md` 中引用 README 功能列表的位置同步改为 `docs/feature-list.md`。纯文档搬迁，
+> 无代码变更。
+
+---
+
+## 0.19.1 客户端自动更新 `WinError 2` 修复（2026-12-27）
+
+> 用户报告更新弹窗显示「更新未完成 无法启动更新程序（[WinError 2] 系统找不到指定的文件。）」。
+> 定位：`app/updater.py::launch_apply()` 把裸名 `powershell.exe` 交给 `CreateProcess`，而该系统
+> 靠 App Paths / `PATH` 查找 `WindowsPowerShell\v1.0\powershell.exe`；精简或锁定过的 Windows
+> 上两者可能缺失，于是 `Popen` 直接抛 WinError 2（更新脚本已生成并通过校验）。
+>
+> 修复：新增 `powershell_candidates()`，按 `TELA_POWERSHELL` → `%SystemRoot%\Sysnative` /
+> `System32\WindowsPowerShell\v1.0\powershell.exe` → `PATH` → `pwsh.exe` → Program Files
+> PowerShell 7 解析绝对路径并逐个尝试；`prepare_apply()` 同时写出纯 ASCII 的
+> `apply-update.cmd`，一个 PowerShell 都没有时由 `%ComSpec% /d /c call ...` 启动，参数走命令行
+> （setup / exe / log / pid / runId），执行同样的等 PID 退出 → `安装包 /S` → 重启；`tasklist`
+> 查询失败按「仍在运行」处理，120 秒超时中止，避免在文件被占用时安装。安装目录不可用（UNC /
+> 消失）时同一启动器改从 Windows 目录重试；所有尝试均失败时错误详情列出启动器、工作目录与
+> 原因。`AppUpdateService.install()` 把 `prepared` 传给 `launch_apply(helper=...)`。
+>
+> 测试（`tests/test_updater.py`）：PowerShell 候选顺序（System32 先于 PATH）、`pwsh` 回退、
+> 无可用启动器、`cmd.exe` 回退的 argv、启动失败后换下一个启动器、逐次失败详情、批处理生成与
+> 握手。`python -m pytest -q`：**1566 passed**。
+>
+> 验证：生成的 `apply-update.cmd` 在本机 `cmd.exe` 下真实运行通过握手 → 调用假 setup → 重启
+> 步骤（真实 exe）；`launch_apply()` 的 PowerShell 分支用绝对路径真实启动助手并通过握手。
+> 构建：版本号同步到 `0.19.1`（前端源码未变，`build.ps1 -SkipWeb` 复用 `web\dist`，因沙箱里
+> `pnpm install` 无法写 `web\_tmp_*`）；冒烟 `version 0.19.1`；安装包
+> `dist\TelaDesktop-Setup-0.19.1.exe` 24,148,735 B，SHA256
+> `14D50879FB843F78689FF9F4E4BC9986F7E2688D5E46CE7441DDDC942B7AA7AE`
+> （`F:\TelaStudio-发布` 同哈希）。
+
+---
+
 ## 0.19.0 Ideogram 4.6 图像模式与 tela 0.6.1 适配（2026-12-26）
 
 > 新增单一 `ideogram` 图像模式（0 张参考图 = 文生图，1–3 张图片参考 = 编辑，单帧 PNG），

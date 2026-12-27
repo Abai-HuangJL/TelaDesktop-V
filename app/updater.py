@@ -25,10 +25,12 @@ from __future__ import annotations
 import logging
 import os
 import re
+import shutil
 import subprocess
 import threading
 import time
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Callable
 
@@ -225,6 +227,128 @@ if ($expectedVersion -and ($installed -ne $expectedVersion)) {{
 }}
 Restart-App
 """
+
+
+def powershell_candidates(env: Mapping[str, str] | None = None) -> list[str]:
+    """Absolute paths of PowerShell builds that exist on this machine.
+
+    ``CreateProcess`` resolves a bare ``powershell.exe`` through the App Paths
+    registry and ``PATH``. Stripped Windows images (or locked-down profiles) can
+    lack both even though the binary is present, which surfaced as
+    ``[WinError 2]`` even though the helper script itself was fine. Checking the
+    canonical System32 location first, then the ``PATH`` lookup and finally
+    PowerShell 7, makes the launch independent of those registrations.
+    """
+    environ = os.environ if env is None else env
+    candidates: list[Path] = []
+    override = str(environ.get("TELA_POWERSHELL") or "").strip()
+    if override:
+        candidates.append(Path(override))
+    roots: list[str] = []
+    for key in ("SystemRoot", "WINDIR"):
+        value = str(environ.get(key) or "").strip()
+        if value:
+            roots.append(value)
+    if not roots:
+        roots.append(r"C:\Windows")
+    for root in roots:
+        # Sysnative exists only for 32-bit processes on 64-bit Windows; harmless
+        # to try on every host and required when System32 is redirected.
+        for folder in ("Sysnative", "System32"):
+            candidates.append(
+                Path(root) / folder / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+            )
+    path_env = environ.get("PATH") or ""
+    for name in ("powershell.exe", "pwsh.exe"):
+        found = shutil.which(name, path=path_env)
+        if found:
+            candidates.append(Path(found))
+    for key in ("ProgramFiles", "ProgramFiles(x86)"):
+        base = str(environ.get(key) or "").strip()
+        if base:
+            candidates.append(Path(base) / "PowerShell" / "7" / "pwsh.exe")
+
+    result: list[str] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        token = os.path.normcase(str(candidate))
+        if token in seen:
+            continue
+        seen.add(token)
+        try:
+            if candidate.is_file():
+                result.append(str(candidate))
+        except OSError:
+            continue
+    return result
+
+
+# cmd.exe fallback for machines without PowerShell. Pure ASCII and parameterised
+# so non-ASCII profile paths arrive through the (Unicode) command line instead
+# of the batch file's ANSI code page. Writes the same ``helper started``
+# handshake line the PowerShell helper writes.
+BATCH_HELPER = "\r\n".join(
+    [
+        "@echo off",
+        "rem Tela Desktop update helper. Safe to delete after the update.",
+        "rem Usage: apply-update.cmd <setup> <exe> <log> <app pid> <run id>",
+        "setlocal EnableExtensions DisableDelayedExpansion",
+        'set "SETUP=%~1"',
+        'set "EXE=%~2"',
+        'set "LOG=%~3"',
+        'set "APP_PID=%~4"',
+        'set "RUN_ID=%~5"',
+        'set "SYS32=%SystemRoot%\\System32"',
+        'if not exist "%SYS32%\\tasklist.exe" set "SYS32=C:\\Windows\\System32"',
+        'if not exist "%SYS32%\\tasklist.exe" (',
+        '  call :log "tasklist not found; aborting before install"',
+        "  exit /b 4",
+        ")",
+        'call :log "helper started run=%RUN_ID%"',
+        'if not exist "%SETUP%" (',
+        '  call :log "setup missing"',
+        "  exit /b 2",
+        ")",
+        'set "WAITED=0"',
+        ":wait",
+        # Redirect instead of piping so the exit code belongs to tasklist: if
+        # the query itself fails we must keep waiting (a pipe would turn that
+        # into "process exited" and install over the running app).
+        '"%SYS32%\\tasklist.exe" /FI "PID eq %APP_PID%" /NH > "%LOG%.tasks" 2>nul',
+        "if errorlevel 1 goto wait_tick",
+        '"%SYS32%\\findstr.exe" /C:" %APP_PID% " "%LOG%.tasks" >nul',
+        "if not errorlevel 1 goto wait_tick",
+        "del \"%LOG%.tasks\" >nul 2>nul",
+        "goto run_installer",
+        ":wait_tick",
+        "if %WAITED% GEQ 120 (",
+        '  call :log "app pid %APP_PID% is still running after 120s; aborting before install"',
+        '  del "%LOG%.tasks" >nul 2>nul',
+        "  exit /b 3",
+        ")",
+        '"%SYS32%\\ping.exe" -n 2 127.0.0.1 >nul',
+        "set /a WAITED+=1",
+        "goto wait",
+        ":run_installer",
+        'del "%LOG%.tasks" >nul 2>nul',
+        '"%SYS32%\\ping.exe" -n 2 127.0.0.1 >nul',
+        'call :log "running silent installer"',
+        'start "" /wait "%SETUP%" /S',
+        "if errorlevel 1 call :log \"installer returned a non-zero exit code\"",
+        'if exist "%EXE%" (',
+        '  call :log "relaunching"',
+        '  start "" "%EXE%"',
+        ") else (",
+        '  call :log "executable not found, not relaunching"',
+        ")",
+        "exit /b 0",
+        "",
+        ":log",
+        '>>"%LOG%" echo %DATE% %TIME% %~1',
+        "exit /b 0",
+        "",
+    ]
+)
 
 
 def default_spawn(argv: list[str], *, flags: int, cwd: Path) -> None:
@@ -557,11 +681,13 @@ class AppUpdater:
         log_path = Path(log_path) if log_path else self.download_dir / "apply.log"
         self.download_dir.mkdir(parents=True, exist_ok=True)
         script = self.download_dir / "apply-update.ps1"
+        batch = self.download_dir / "apply-update.cmd"
         run_id = uuid.uuid4().hex[:12]
+        target_pid = pid if pid is not None else self._pid_provider()
         source = build_apply_script(
             setup=setup,
             exe=exe,
-            pid=pid if pid is not None else self._pid_provider(),
+            pid=target_pid,
             log_path=log_path,
             version=version,
             run_id=run_id,
@@ -569,15 +695,65 @@ class AppUpdater:
         # Windows PowerShell 5.1 assumes the ANSI code page for BOM-less files;
         # the BOM keeps non-ASCII user-profile paths readable.
         script.write_bytes(b"\xef\xbb\xbf" + source.encode("utf-8"))
-        log.info("staged update helper: %s", script)
+        # The cmd helper is only used when no PowerShell can be found; keep it
+        # ASCII (paths are passed as arguments) so any code page can read it.
+        batch.write_bytes(BATCH_HELPER.encode("ascii"))
+        log.info("staged update helpers: %s / %s", script, batch)
         return {
             "script": str(script),
+            "batch": str(batch),
             "setup": str(setup),
             "exe": str(exe),
             "log": str(log_path),
+            "pid": int(target_pid),
             "runId": run_id,
             "version": version,
         }
+
+    def _batch_argv(
+        self, script: Path, helper: Mapping[str, Any] | None
+    ) -> list[str] | None:
+        """cmd.exe fallback argv, or ``None`` when its helper is unavailable."""
+        if not helper:
+            return None
+        batch = helper.get("batch")
+        setup = helper.get("setup")
+        exe = helper.get("exe")
+        pid = helper.get("pid")
+        run_id = helper.get("runId")
+        log_path = helper.get("log")
+        if not batch or not setup or not exe or not pid or not run_id or not log_path:
+            return None
+        batch_path = Path(str(batch))
+        if not batch_path.is_file():
+            sibling = script.with_suffix(".cmd")
+            if not sibling.is_file():
+                return None
+            batch_path = sibling
+        comspec = str(os.environ.get("ComSpec") or "").strip()
+        if not comspec:
+            root = str(os.environ.get("SystemRoot") or r"C:\Windows")
+            comspec = str(Path(root) / "System32" / "cmd.exe")
+        try:
+            if not Path(comspec).is_file():
+                return None
+        except OSError:
+            return None
+        # "call" as the first token keeps cmd from stripping the quotes around
+        # a script path with spaces (the /c quote rule only applies when the
+        # first token after /c is quoted).
+        return [
+            comspec,
+            "/d",
+            "/c",
+            "call",
+            str(batch_path),
+            str(setup),
+            str(exe),
+            str(log_path),
+            str(pid),
+            str(run_id),
+        ]
 
     def launch_apply(
         self,
@@ -586,34 +762,74 @@ class AppUpdater:
         log_path: Path | str | None = None,
         run_id: str = "",
         wait_seconds: float = 10.0,
+        helper: Mapping[str, Any] | None = None,
     ) -> None:
         if os.name != "nt":
             raise UpdateError("UPDATE_UNSUPPORTED", "应用内更新仅支持 Windows。")
         script = Path(script_path)
         if not script.is_file():
             raise UpdateError("UPDATE_NOT_READY", "更新脚本不存在", str(script))
-        argv = [
-            "powershell.exe",
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-WindowStyle",
-            "Hidden",
-            "-File",
-            str(script),
-        ]
-        # CREATE_NO_WINDOW gives the console-subsystem PowerShell a hidden
-        # console. Never add DETACHED_PROCESS: CREATE_NO_WINDOW is ignored when
+        flags = 0x08000000
+
+        # Try each absolute PowerShell build first, then the cmd fallback. The
+        # bare name "powershell.exe" used to be handed to CreateProcess, whose
+        # App Paths / PATH lookup can fail on stripped Windows images with
+        # WinError 2 even though PowerShell is installed.
+        attempts: list[list[str]] = []
+        for powershell in powershell_candidates():
+            attempts.append(
+                [
+                    powershell,
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-File",
+                    str(script),
+                ]
+            )
+        batch_argv = self._batch_argv(script, helper)
+        if batch_argv:
+            attempts.append(batch_argv)
+        if not attempts:
+            raise UpdateError(
+                "UPDATE_LAUNCH_FAILED",
+                "无法启动更新程序",
+                "找不到可用的 Windows PowerShell 或 cmd.exe；请从 Release 页面手动下载安装包。",
+            )
+
+        # CREATE_NO_WINDOW gives the console-subsystem helper a hidden console.
+        # Never add DETACHED_PROCESS: CREATE_NO_WINDOW is ignored when
         # DETACHED_PROCESS is set, and Windows PowerShell 5.1 then exits with
         # code 0 during ConsoleHost startup before running -File. The helper
         # still outlives this process because child processes are independent.
-        flags = 0x08000000
-        try:
-            self._spawn(argv, flags=flags, cwd=script.parent)
-        except OSError as exc:
-            raise UpdateError("UPDATE_LAUNCH_FAILED", "无法启动更新程序", str(exc)) from exc
-        log.info("update helper launched: %s", script)
+        failures: list[str] = []
+        launched: list[str] | None = None
+        # The helpers only use absolute paths, so the working directory is not
+        # load-bearing. Retry from the Windows directory as well: CreateProcess
+        # cannot use a UNC path (or a vanished install directory) as cwd.
+        cwds: list[Path] = [script.parent]
+        system_root = Path(os.environ.get("SystemRoot") or r"C:\Windows")
+        if system_root.is_dir() and os.path.normcase(str(system_root)) != os.path.normcase(
+            str(script.parent)
+        ):
+            cwds.append(system_root)
+        for argv in attempts:
+            for cwd in cwds:
+                try:
+                    self._spawn(argv, flags=flags, cwd=cwd)
+                except OSError as exc:
+                    failures.append(f"{argv[0]}（工作目录 {cwd}）：{exc}")
+                    continue
+                launched = argv
+                break
+            if launched is not None:
+                break
+        if launched is None:
+            raise UpdateError("UPDATE_LAUNCH_FAILED", "无法启动更新程序", "；".join(failures))
+        log.info("update helper launched via %s: %s", launched[0], script)
 
         if log_path is None or not run_id:
             return

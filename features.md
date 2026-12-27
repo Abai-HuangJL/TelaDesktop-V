@@ -8,7 +8,7 @@
 > **2026-12-06 决策更新**：① 安装包内置构建时的最新稳定版 tela，设置页支持检查更新、切换版本，并保留最近一个备份用于回滚；② UI 采用 WebView2（不使用 tkinter）；③ 视频预览使用内嵌 WebView2 原生播放。架构与交互详见 [design.md](./design.md)。
 >
 > **阅读方式（2026-12-09）**：本文是**需求基线**，描述的是产品目标而不是当前实现。
-> 已交付范围以 [README.md](./README.md) 的功能列表与 [AGENTS.md](./AGENTS.md) 的「当前状态」为准，
+> 已交付范围以 [docs/feature-list.md](./docs/feature-list.md) 与 [AGENTS.md](./AGENTS.md) 的「当前状态」为准，
 > 端点以 [docs/api.md](./docs/api.md) 为准。下面各表里，凡是尚未落地的能力都在「说明」列
 > 用 **`（未实现）`** 显式标注，不要把它读成已交付。
 

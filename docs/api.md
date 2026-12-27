@@ -521,7 +521,7 @@ tela 引擎更新完全独立。
 | POST | `/api/app/update/check` | 检查 Release：`{ force }`；30 分钟内存缓存，`force` 跳过 |
 | POST | `/api/app/update/download` | 后台下载安装包并校验；立即返回 `{ update }`，进度走 SSE |
 | POST | `/api/app/update/cancel` | 取消下载 |
-| POST | `/api/app/update/install` | 启动分离的 PowerShell 助手：等待本进程退出 → `安装包 /S` → 重新启动应用 |
+| POST | `/api/app/update/install` | 启动分离的更新助手（绝对路径 PowerShell，缺失时回退 `cmd.exe` 批处理）：等待本进程退出 → `安装包 /S` → 重新启动应用 |
 
 约定：
 

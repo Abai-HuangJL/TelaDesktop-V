@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from pathlib import Path
 
 import pytest
 
+import app.updater as updater_module
 from app.updater import (
     AppUpdater,
     UpdateError,
     build_apply_script,
+    powershell_candidates,
     _setup_asset,
 )
 from tests.hub_server import FakeHub
@@ -210,6 +213,15 @@ def test_prepare_apply_writes_utf8_bom_helper(tmp_path: Path) -> None:
     assert "TelaDesktop.exe" in text
     assert prepared["runId"] and prepared["runId"] in text
     assert prepared["version"] == "0.8.0"
+    # The cmd fallback ships beside the PowerShell helper, parameterised so its
+    # own file stays ASCII.
+    batch = Path(prepared["batch"])
+    assert batch.is_file()
+    batch_text = batch.read_text(encoding="ascii")
+    assert batch_text.startswith("@echo off")
+    assert 'start "" /wait "%SETUP%" /S' in batch_text
+    assert "helper started run=%RUN_ID%" in batch_text
+    assert prepared["pid"] == 99
 
 
 def test_prepare_apply_requires_the_installer(tmp_path: Path) -> None:
@@ -219,10 +231,48 @@ def test_prepare_apply_requires_the_installer(tmp_path: Path) -> None:
     assert caught.value.code == "UPDATE_NOT_READY"
 
 
-def test_launch_apply_uses_powershell_without_a_shell(tmp_path: Path) -> None:
+def test_powershell_candidates_prefers_system32_before_path(tmp_path: Path) -> None:
+    root = tmp_path / "Windows"
+    canonical = root / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    canonical.parent.mkdir(parents=True)
+    canonical.write_bytes(b"")
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "powershell.exe").write_bytes(b"")
+    env = {"SystemRoot": str(root), "PATH": str(tools)}
+    candidates = powershell_candidates(env)
+    assert candidates[0] == str(canonical)
+    assert str(tools / "powershell.exe") in candidates
+
+
+def test_powershell_candidates_falls_back_to_pwsh(tmp_path: Path) -> None:
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    pwsh = tools / "pwsh.exe"
+    pwsh.write_bytes(b"")
+    candidates = powershell_candidates({"SystemRoot": str(tmp_path / "empty"), "PATH": str(tools)})
+    assert candidates == [str(pwsh)]
+
+
+def test_powershell_candidates_empty_when_nothing_installed(tmp_path: Path) -> None:
+    assert powershell_candidates(
+        {
+            "SystemRoot": str(tmp_path / "empty"),
+            "PATH": str(tmp_path / "nothing"),
+            "ProgramFiles": str(tmp_path / "pf"),
+            "ProgramFiles(x86)": str(tmp_path / "pf86"),
+        }
+    ) == []
+
+
+def test_launch_apply_uses_absolute_powershell_without_a_shell(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     updater = make_updater(tmp_path)
     script = tmp_path / "apply-update.ps1"
     script.write_text("Write-Output hi", encoding="utf-8")
+    powershell = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+    monkeypatch.setattr(updater_module, "powershell_candidates", lambda: [powershell])
     captured: dict[str, object] = {}
 
     def spawn(argv, *, flags, cwd):
@@ -232,7 +282,7 @@ def test_launch_apply_uses_powershell_without_a_shell(tmp_path: Path) -> None:
     updater.launch_apply(script)
     argv = captured["argv"]
     assert isinstance(argv, list)
-    assert argv[0] == "powershell.exe"
+    assert argv[0] == powershell
     assert argv[-1] == str(script)
     assert "-File" in argv
     flags = int(captured["flags"])
@@ -242,11 +292,132 @@ def test_launch_apply_uses_powershell_without_a_shell(tmp_path: Path) -> None:
     assert not flags & 0x00000008
 
 
-def test_launch_apply_waits_for_helper_handshake(tmp_path: Path) -> None:
+def test_launch_apply_falls_back_to_cmd_helper(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if os.name != "nt":
+        pytest.skip("cmd.exe fallback is Windows only")
+    updater = make_updater(tmp_path)
+    setup = tmp_path / "updates" / "0.8.0" / "TelaDesktop-Setup-0.8.0.exe"
+    setup.parent.mkdir(parents=True)
+    setup.write_bytes(b"setup")
+    exe = tmp_path / "TelaDesktop.exe"
+    exe.write_bytes(b"exe")
+    prepared = updater.prepare_apply(setup_path=setup, exe_path=exe, pid=99, version="0.8.0")
+    monkeypatch.setattr(updater_module, "powershell_candidates", lambda: [])
+    captured: dict[str, object] = {}
+
+    def spawn(argv, *, flags, cwd):
+        captured.update(argv=argv, flags=flags, cwd=cwd)
+
+    updater._spawn = spawn  # type: ignore[method-assign]
+    updater.launch_apply(prepared["script"], helper=prepared)
+    argv = captured["argv"]
+    assert isinstance(argv, list)
+    assert Path(argv[0]).name.lower() == "cmd.exe"
+    assert argv[1:5] == ["/d", "/c", "call", prepared["batch"]]
+    assert argv[5:] == [
+        str(setup),
+        str(exe),
+        prepared["log"],
+        "99",
+        prepared["runId"],
+    ]
+    flags = int(captured["flags"])
+    assert flags & 0x08000000
+    assert not flags & 0x00000008
+
+
+def test_launch_apply_retries_next_launcher_after_spawn_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if os.name != "nt":
+        pytest.skip("cmd.exe fallback is Windows only")
+    updater = make_updater(tmp_path)
+    setup = tmp_path / "updates" / "0.8.0" / "TelaDesktop-Setup-0.8.0.exe"
+    setup.parent.mkdir(parents=True)
+    setup.write_bytes(b"setup")
+    exe = tmp_path / "TelaDesktop.exe"
+    exe.write_bytes(b"exe")
+    prepared = updater.prepare_apply(setup_path=setup, exe_path=exe, pid=99, version="0.8.0")
+    monkeypatch.setattr(
+        updater_module,
+        "powershell_candidates",
+        lambda: [str(tmp_path / "powershell.exe")],
+    )
+    attempts: list[list[str]] = []
+
+    def spawn(argv, *, flags, cwd):
+        attempts.append(list(argv))
+        if Path(argv[0]).name.lower() == "powershell.exe":
+            raise FileNotFoundError(2, "The system cannot find the file specified")
+
+    updater._spawn = spawn  # type: ignore[method-assign]
+    updater.launch_apply(prepared["script"], helper=prepared)
+    # PowerShell (one try per working directory) fails over to the cmd helper.
+    assert [Path(argv[0]).name.lower() for argv in attempts] == [
+        "powershell.exe",
+        "powershell.exe",
+        "cmd.exe",
+    ]
+
+
+def test_launch_apply_reports_missing_launchers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    updater = make_updater(tmp_path)
+    script = tmp_path / "apply-update.ps1"
+    script.write_text("Write-Output hi", encoding="utf-8")
+    monkeypatch.setattr(updater_module, "powershell_candidates", lambda: [])
+
+    def spawn(argv, *, flags, cwd):  # pragma: no cover - must not be reached
+        raise AssertionError("no launcher should have been spawned")
+
+    updater._spawn = spawn  # type: ignore[method-assign]
+    with pytest.raises(UpdateError) as caught:
+        updater.launch_apply(script)
+    assert caught.value.code == "UPDATE_LAUNCH_FAILED"
+    assert "PowerShell" in caught.value.detail
+
+
+def test_launch_apply_reports_each_spawn_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if os.name != "nt":
+        pytest.skip("cmd.exe fallback is Windows only")
+    updater = make_updater(tmp_path)
+    setup = tmp_path / "updates" / "0.8.0" / "TelaDesktop-Setup-0.8.0.exe"
+    setup.parent.mkdir(parents=True)
+    setup.write_bytes(b"setup")
+    exe = tmp_path / "TelaDesktop.exe"
+    exe.write_bytes(b"exe")
+    prepared = updater.prepare_apply(setup_path=setup, exe_path=exe, pid=99, version="0.8.0")
+    monkeypatch.setattr(
+        updater_module,
+        "powershell_candidates",
+        lambda: [str(tmp_path / "powershell.exe")],
+    )
+
+    def spawn(argv, *, flags, cwd):
+        raise OSError(2, "系统找不到指定的文件。", None, 2)
+
+    updater._spawn = spawn  # type: ignore[method-assign]
+    with pytest.raises(UpdateError) as caught:
+        updater.launch_apply(prepared["script"], helper=prepared)
+    detail = caught.value.detail
+    assert str(tmp_path / "powershell.exe") in detail
+    assert "cmd.exe" in detail
+    assert "WinError 2" in detail
+
+
+def test_launch_apply_waits_for_helper_handshake(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     updater = make_updater(tmp_path)
     script = tmp_path / "apply-update.ps1"
     script.write_text("Write-Output hi", encoding="utf-8")
     log_file = tmp_path / "apply.log"
+    monkeypatch.setattr(updater_module, "powershell_candidates", lambda: ["C:/fake/powershell.exe"])
 
     def spawn(argv, *, flags, cwd):
         log_file.write_text("2026-12-23T00:00:00+08:00 helper started run=abc123 (pid 7)\n", encoding="utf-8")
@@ -255,11 +426,14 @@ def test_launch_apply_waits_for_helper_handshake(tmp_path: Path) -> None:
     updater.launch_apply(script, log_path=log_file, run_id="abc123", wait_seconds=1.0)
 
 
-def test_launch_apply_reports_when_helper_never_starts(tmp_path: Path) -> None:
+def test_launch_apply_reports_when_helper_never_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     updater = make_updater(tmp_path)
     script = tmp_path / "apply-update.ps1"
     script.write_text("Write-Output hi", encoding="utf-8")
     log_file = tmp_path / "apply.log"
+    monkeypatch.setattr(updater_module, "powershell_candidates", lambda: ["C:/fake/powershell.exe"])
     updater._spawn = lambda argv, *, flags, cwd: None  # type: ignore[method-assign]
     with pytest.raises(UpdateError) as caught:
         updater.launch_apply(script, log_path=log_file, run_id="abc123", wait_seconds=0.2)

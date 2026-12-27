@@ -13,14 +13,16 @@ llama.cpp / FFmpeg，以及**你主动使用云端提示词助手 / 素材理解
 
 | | |
 | --- | --- |
-| 当前版本 | **`0.19.0`**（2026-12-26），发布包见 [GitHub Releases](https://github.com/mailzwj/TelaDesktop/releases/latest) |
+| 当前版本 | **`0.19.1`**（2026-12-27），发布包见 [GitHub Releases](https://github.com/mailzwj/TelaDesktop/releases/latest) |
 | 平台 | Windows 10/11 x64，NVIDIA RTX 20/30/40/50 系与 GTX 16 系（`sm_75` / `sm_86` / `sm_89` / `sm_120` / `sm_121`）；`sm_75` 需用 tela 源码自编译含 75 内核的引擎 |
 | 形态 | 单实例桌面进程，WebView2 窗口 + 本地 FastAPI，SPA 与 API 同源 |
 | 许可 | 本项目 Apache-2.0；tela 引擎与其模型权重另有协议，见[协议与上游依赖](#协议与上游依赖) |
 
 **文档导航**：[`docs/usage.md`](docs/usage.md)（工作台、队列、引擎更新、启动排障、已知限制）·
 [`docs/api.md`](docs/api.md)（本地 API 端点表、鉴权、错误信封、SSE 事件）·
-[`design.md`](design.md)（架构与里程碑）· [`features.md`](features.md)（功能清单与 MVP 边界）·
+[`docs/directory.md`](docs/directory.md)（源码结构、前端路由、数据布局、模型读取规则）·
+[`docs/feature-list.md`](docs/feature-list.md)（功能清单与已知限制）·
+[`design.md`](design.md)（架构与里程碑）· [`features.md`](features.md)（功能需求与 MVP 边界）·
 [`docs/history.md`](docs/history.md)（逐条交付与验证日志）· [`AGENTS.md`](AGENTS.md)（开发约定与不变量）
 
 ## 安装必读
@@ -56,10 +58,13 @@ llama.cpp / FFmpeg，以及**你主动使用云端提示词助手 / 素材理解
 
 ## 界面预览
 
-![Tela Desktop 任务队列页：已完成任务、运行信息与视频产物预览](docs/preview.png)
+以下为应用界面截图（来自[作者介绍文章](https://mp.weixin.qq.com/s/lt8SvaLPfLlnQPyVun-2dw)）：
 
-任务队列页：左侧是工作区导航与硬件 / 引擎状态，中间是任务列表，右侧是选中任务的状态、运行信息、
-日志与产物预览。图片显示缩略图，视频可直接播放；完整参数与一键复现入口在作品库。
+| | | |
+| --- | --- | --- |
+| ![生成工作台：多参考生视频草稿](docs/previews/workbench-draft.png)<br>**生成工作台**：多参考生视频草稿、模式卡片与模型 / RefMod / 采样面板 | ![设置 · 引擎管理](docs/previews/engine.png)<br>**设置 · 引擎管理**：检查更新、安装、切换版本与回滚 | ![设置 · 运行时依赖](docs/previews/dependencies.png)<br>**设置 · 运行时依赖**：llama.cpp / audio.cpp / FFmpeg 检测与一键安装 |
+| ![入队前校验](docs/previews/validation.png)<br>**入队前校验**：阻断项、警告与一键修复建议 | ![任务队列](docs/previews/queue.png)<br>**任务队列**：运行信息、日志与视频产物预览 | ![极简生成](docs/previews/minimal.png)<br>**极简生成**：固定 8 步采样与 SelfLift，只保留模式、素材、提示词与基础信息 |
+| ![MV 制作](docs/previews/mv.png)<br>**MV 制作**：分镜逐镜生成、整首合成与项目设置 | ![生成工作台：输出与提示词](docs/previews/workbench-output.png)<br>**生成工作台**：模式、素材、提示词、输出与命令预览 | ![创作工具](docs/previews/tools.png)<br>**创作工具**：故事板、提示词助手、RefMod、配音与局部重绘入口 |
 
 ## 快速开始（开发）
 
@@ -224,287 +229,10 @@ pnpm build
 - `dist\`、`build\`、`web\dist\`、`.devdata\`、`web\node_modules\` 都是生成物，已在 `.gitignore`
   中，不要手改。
 
-## 目录与数据
+## 目录、数据与功能
 
-### 源码结构
-
-```text
-app/                     Python 后端
-  main.py                入口：参数、单实例、启动 uvicorn、WebView2 窗口
-  server.py              FastAPI 工厂、鉴权中间件、REST、SSE、SPA、诊断 zip
-  spec.py                模式元数据、默认值、归一化与自动吸附
-  validate.py            36 组校验规则（V01–V36）、Issue 分级与修复建议
-  command.py             Spec → tela argv、命令预览与 .ps1/.bat 格式化
-  models.py / modelfiles.py   模型根扫描、角色分组、精度与布局探测、缺失检测
-  manifest.py / modelplan.py  下载清单解析与「当前 spec 还缺哪些模型」
-  downloader.py / downloads.py  断点续传与下载中心队列
-  engine.py              引擎发现/下载/校验/解压/落位/激活/回滚/删除/doctor
-  runner.py              串行 JobRunner：子进程 + Job Object、日志流、进度、取消
-  preview.py             TAEH3 / ANSI 半块 / Kitty APC → PNG 的实时预览解码（标准库 zlib）
-  jobs.py                任务索引（SQLite）+ job.json 快照 + run.log + 启动恢复
-  library.py / thumbs.py 作品库索引、元数据旁车、缩略图缓存
-  estimate.py            显存 / 耗时预估
-  renderspec.py          从成品内嵌元数据还原参数，供 1:1 回放
-  serve.py               tela serve 生命周期：启动 / /health 轮询 / 释放显存 / 停止 / 日志
-  tools.py               故事板存储（config/storyboards/<id>.json）
-  refmods.py             RefMod 产物扫描、元数据、重命名 / 回收站
-  inpaint.py             局部重绘 / FaceFix 画布与蒙版探测、落盘、预检
-  presets.py / promptlib.py   配方库与提示词库（内置只读 + 用户片段）
-  prompts.py             提示词助手编排（云端 / 本地、修复重试、SSE）
-  prompt_h3.py / prompt_dub.py / prompt_facefix.py   三种模式的提示词规范与校验
-  prompt_language.py     AI 优化输出语言（中文 / English）
-  assetvision.py         参考素材理解：图片转码、视频抽帧、音频元数据、缓存
-  llm_cloud.py / llm_local.py / llm_common.py    LLM 双通道与 llama-server 生命周期
-  updater.py / updateservice.py  客户端自更新检查、下载、安装编排
-  deps.py / depservice.py        llama.cpp / audio.cpp / FFmpeg 检测与一键安装
-  audio.py / audiorunner.py      audio.cpp 模型解析、SRT 生成、音频任务串行执行
-  hardware.py / netutil.py / nvsmi.py / pathalias.py   环境探测与兼容层
-  config.py / paths.py / secrets.py / util.py          设置、数据目录、密钥、通用工具
-tests/                   pytest（不依赖真实引擎或 GPU）
-web/                     React 18 + TypeScript + Vite 前端
-  src/pages/             Overview / Generate / AudioAsr / AudioClone / Queue / Library / Assets /
-                         Presets / Tools / Storyboard / RefMod / Inpaint / Dub / PromptAssistant /
-                         Serve / Tutorials / Settings
-  src/components/        AppShell、workbench/、queue/、library/、storyboard/、refmod/、
-                         inpaint/、prompt/、audio/、assets/、settings/
-  src/lib/               api、queries、spec、router、useEvents、theme、mask、promptLanguage
-  src/stores/            Zustand：ui / live / toasts / workbench / update / mv
-resources/models/manifest.json   内置模型下载清单
-resources/skills/h3-prompt-writing/   H3 提示词技能（含 SOURCE.md 来源与 sha256）
-resources/tutorials/     内置视频教程清单 manifest.json 与每集抖音二维码 t01.png … t08.png
-installer/               NSIS 脚本、许可证、图标、版本资源模板
-docs/                    api.md（端点表）、usage.md（使用与排障）、history.md（交付日志）、
-                         releases/（各版本发布说明）
-build.ps1                构建流水线
-TelaDesktop.spec         PyInstaller 配置（onedir、windowed）
-main.py                  PyInstaller 入口（窗口版异常落盘）
-```
-
-### 前端路由
-
-手写 hash 路由，不引入 React Router：
-
-| 路由 | 页面 |
-| --- | --- |
-| `#/` | 总览 |
-| `#/generate/minimal` | 极简生成（固定 8 步 / euler / SelfLift 2×） |
-| `#/generate/mv`、`#/generate/mv/<projectId>` | MV 制作（分镜 → 逐镜生成 → 合成） |
-| `#/generate/workbench`、`#/generate` | 生成工作台（旧 `#/generate` 兼容） |
-| `#/queue`、`#/queue/<jobId>` | 任务队列 |
-| `#/library`、`#/library/<itemId>` | 作品库 |
-| `#/assets`、`#/assets/downloads` | 模型资产（后者展开下载中心） |
-| `#/presets` | 配方库 |
-| `#/audio/asr`、`#/audio` | 音频 · 语音识别（音频 / 视频 → 纯文本或 SRT） |
-| `#/audio/clone` | 音频 · 音色克隆（参考音色 + 文本 → WAV） |
-| `#/tools` | 工具页（故事板、提示词助手、RefMod、配音、局部重绘均可用） |
-| `#/tools/storyboard` | 故事板工具入口（新建 / 最近的故事板） |
-| `#/tools/storyboard/new`、`#/tools/storyboard/recent` | 新建故事板 / 最近的故事板列表 |
-| `#/tools/storyboard/<id>` | 故事板编辑器（打开指定故事板） |
-| `#/tools/refmod` | RefMod 构建向导（三步 + 已有列表 + 批量 / 导入） |
-| `#/tools/prompt` | 提示词助手全页 |
-| `#/tools/dub` | 配音页（单视频 + 提示词，只重生成音频） |
-| `#/tools/inpaint` | 局部重绘 / FaceFix（画布 / 遮罩 / 参数 / 前后对比） |
-| `#/serve` | `tela serve` 控制台（启停 / `/health` / 释放显存 / 端点表 / 局域网开关） |
-| `#/tutorials` | 使用教程（侧栏「设置」下方的视频教程二维码，点击打开抖音 / 浏览器） |
-| `#/settings`、`#/settings/<tab>` | 设置：`general` / `paths` / `engine` / `tools`（依赖）/ `prompt` / `appearance` / `diagnostics` / `about` |
-| `#/soon/<key>` | 旧链接兼容层，统一重定向到 `#/serve`（`#/soon/tools` → `#/tools`） |
-
-快捷键 `Ctrl+1…8` 按侧栏顺序跳转：总览 / 生成 / 队列 / 作品库 / 资产 / 配方 / 工具 / 设置。
-
-### 安装后的数据布局
-
-按用户安装，新装默认 `%LOCALAPPDATA%\TelaDesktop`（`APP_ID` 仍是 `TelaStudio`；老用户由注册表
-沿用原安装目录原地升级，数据不迁移、不丢失）：
-
-```text
-TelaDesktop.exe
-TelaDesktop.exe.config   WebView2 / CLR 加载配置（缺它时部分目录会降级到浏览器）
-_internal\           运行时、web/dist
-engines\tela\        受管引擎
-  versions\<ver>\
-  state.json
-  .downloads\ .staging\ .trash\
-config\              设置、实例锁、能力缓存
-  settings.json      用户设置
-  specs\<id>.json    生成工作台草稿
-  storyboards\<id>.json  故事板（镜头列表 + 渲染 spec）
-  presets\<id>.json  配方
-  prompts\<id>.json  提示词库片段
-  secrets.json       API Key（不进入设置导出与诊断包）
-logs\                轮转日志
-webview\             WebView2 用户数据
-jobs\                任务快照与索引
-  index.sqlite3      可重建的查询索引
-  <jobId>\job.json   事实快照：spec、argv、状态、产物
-          run.log    stdout + stderr 合并日志
-          assets\    prompt.txt、prompt-neg.txt；故事板任务另写 storyboard.json
-library\             作品库索引与缩略图缓存
-downloads\           模型下载的 .part / .part.json / .state.json（不进模型根）
-```
-
-内置的模型下载清单随应用分发在 `resources\models\manifest.json`（`_internal\resources\models\`），
-记录每个模型的仓库、仓库内路径、目标角色目录与可选 SHA256；下载落盘到 `<模型根>\<角色目录>\`，
-未完成的 `.part` 留在 `downloads\`，所以半截文件不会被扫描成可用模型。
-
-### 模型根与引擎读取规则
-
-模型、输出、缓存默认位于用户目录（`~/.tela/models`、`~/.cache/h3`、`~/tela-output`），可通过
-`TELA_MODELS`、`TELA_CACHE`、`TELA_OUTPUT_DIR` 覆盖。模型根可在「设置 → 路径」指向任意目录；
-另外还能指定一个**只读的 ComfyUI 模型目录**（`~/ComfyUI/models`、`~/Documents/ComfyUI/models` 会
-被自动探测，也可以手填）：该目录下的 DiT 与 LoRA 会并入工作台与故事板的模型选择器（可按文件夹
-分类、按文件名自动打标签、搜索与收藏），选中后以**绝对路径**传给引擎，文件本身不会被复制或改写。
-
-引擎的读取规则：
-
-- `--checkpoint` / `--lora` / `--image-vae` 既接受绝对路径，也接受相对 `TELA_MODELS` 的文件名；
-- **文本编码器与视频 VAE 按固定文件名读取**。0.5.22 及以前的引擎只从模型根读取，不递归子目录、
-  也不跨根查找，应用会在入队前拦下缺失文件；从 0.6.1 起，引擎还会回退到 `COMFYUI_MODELS` 与
-  Hugging Face 缓存查找，这类问题降为 V22 警告（仍推荐把固定名文件放在主模型根）。
-  所以只把模型根指向 ComfyUI 目录通常会缺 `vae/minimax_h3_video_vae_int8_convrot.safetensors`
-  这类文件：0.5.22 及以前会被校验直接拦下，0.6.1+ 只给警告并提示回退查找。
-
-DiT 支持两种格式：剪枝检查点（含 `adaln_t_table`），以及 tela **0.5.21+** 可直接加载的未剪枝
-Comfy-Org 检查点（`minimax_h3_{fl2va,ref2va}_{bf16,int8_convrot}.safetensors`）。后者在加载时把
-AdaLN 投影成 rank-8，不增加运行时显存。选择 checkpoint 时应用会按文件名里的精度自动对齐
-`quant.dit`；未剪枝文件在 0.5.21 以下会被校验拦下（`V22_CHECKPOINT_UNPRUNED_UNSUPPORTED`），
-并且不支持 `--dwd-adapter`、ControlNet 与作用于 AdaLN 的 LoRA。
-
-另一条模型线是 Ideogram 4.6：需要 `ideogram4` 检查点、`text_encoders/qwen3vl_8b_*` 文本编码器与
-`vae/flux2-vae.safetensors`。主模型根里放这三类文件即可；tela 0.6.1+ 还会从 `COMFYUI_MODELS`
-与 Hugging Face 缓存回退查找，固定文件名不匹配在 0.6.1 上只给警告。权重位于 gated 的
-Hugging Face 仓库，需登录后手动下载，命令见 [`docs/usage.md`](docs/usage.md) 的「Ideogram 4.6 图像」。
-
-模型、输出与缓存都在安装目录之外，不随卸载删除。交互式卸载会询问是否保留
-`config / jobs / library / logs`；静默卸载（`Uninstall.exe /S`）没有交互机会，**默认保留**这些
-用户数据。引擎与 WebView 数据始终随应用删除。
-
-所有配置写入都是「临时文件 + 原子替换」；设置结构变更时同步更新 `web/src/lib/types.ts` 的
-`SettingsFile`。
-
-## 功能列表
-
-图例：✅ 已完成 · 🚧 计划中 · 🚫 明确不做
-
-### 安装、环境与引擎
-
-| 状态 | 功能 |
-| --- | --- |
-| ✅ | NSIS 按用户安装 / 卸载，自定义目录、快捷方式，卸载可保留用户数据 |
-| ✅ | 首次启动向导（硬件 → 引擎 → 路径 → 完成；可跳过、可从设置重跑） |
-| ✅ | GPU / 显存 / 驱动 / 计算能力 / CUDA 上限 / 内存检测，`tela doctor --json` 映射 |
-| ✅ | 单实例桌面外壳，WebView2 失败时降级到默认浏览器 |
-| ✅ | 本地 API：仅 `127.0.0.1`、会话 Cookie、Origin 白名单、CSP、SSE |
-| ✅ | 引擎发现、检查更新、断点续传下载、SHA256 校验、安全解压、`--version` 冒烟、原子落位 |
-| ✅ | 引擎激活、单备份回滚、删除非活动版本、外部只读链接、能力（flags / 子命令）探测 |
-| ✅ | 有任务运行时引擎操作返回 `409 ENGINE_BUSY`；启动时检查更新（12h 缓存，只提示） |
-| ✅ | 客户端自更新：启动时检查 GitHub Release、顶栏提醒、更新说明弹窗、一键下载并静默安装；有任务运行或排队时阻止安装；源码 / 免安装目录版只提示手动下载 |
-| ✅ | 路径与模型根管理、ComfyUI 目录只读复用（DiT / LoRA 以绝对路径借用）、网络代理（「设置 → 路径 → 网络代理」写 `download.proxy`）与镜像切换（下载中心底部）；两者只注入下载器与 tela 子进程 |
-| ✅ | 诊断：支持信息、doctor、日志查看、可脱敏的诊断 zip |
-| ✅ | 局域网访问（`--host` + 来源登记 + 可选访问口令与限速），仅限可信内网 |
-| ✅ | 可选内置 tela 引擎的安装包组件 |
-| ✅ | 推荐引擎 tela 0.6.1（`ideogram` 模式从 0.5.21 起启用）；0.6.1 起 H3 故事板 `--shots` 上限 64 镜，模型解析会回退 `COMFYUI_MODELS` 与 Hugging Face 缓存 |
-| 🚧 | 不支持硬件（A100 / H100 等）的启动阻断 —— 阻断、支持范围解释与安装拦截均有自动化测试覆盖，仍缺真实机器验证；RTX 20 / GTX 16（`sm_75`）受支持但官方包无内核，一键安装/更新被拒、仅允许导入自编译 zip |
-
-### 模型与资产
-
-| 状态 | 功能 |
-| --- | --- |
-| ✅ | 模型扫描与角色分组（DiT / 文本编码器 / VAE / LoRA / RefMod），精度与量化徽标 |
-| ✅ | 空角色与关键缺失提示、定位文件、复制路径、重新扫描 |
-| ✅ | ComfyUI 目录复用：DiT / LoRA 并入模型选择器并标记「外部目录」，以绝对路径传给引擎；未剪枝 Comfy-Org 检查点在 tela 0.5.21+ 上可直接加载（标记「未剪枝」，自动对齐 `quant.dit`） |
-| ✅ | 模型选择器（工作台 / 故事板）：checkpoint 与 LoRA 弹窗按文件夹分类、按文件名自动标签（精度 / 用途 / 步数 / 加速）、搜索、来源筛选、排序与收藏（后端持久化） |
-| ✅ | 入队前拦截引擎取不到的模型：缺文件、相对路径越界、只存在于外部目录、文件名不匹配 |
-| ✅ | 下载中心：清单驱动的模型下载、整文件断点续传、`Content-Length` / ETag / 可选 SHA256 校验、2 文件并发、暂停 / 继续 / 取消、自动重试、官方与 hf-mirror 镜像切换 |
-| ✅ | 推荐方案包：按显存与架构自动推荐极简 / 标准 / Blackwell NVFP4 包，一键补齐缺的文件 |
-| ✅ | 入队前提示缺模型：`/api/validate` 附带清单计划，工作台「去下载」直连下载中心 |
-| ✅ | 手动导入模型：资产页按角色选择本地文件复制进模型根，`.safetensors` 先校验文件头，同名不覆盖；导入区提供 tela 官方与 MiniMax H3 基础模型的夸克网盘链接 |
-| ✅ | 删除 / 移动模型：删除走 Windows 回收站（可还原），同根内可换角色目录，只读目录一律拒绝 |
-| ✅ | 缓存与磁盘：缓存文件数 / 体积 / 最近写入，缓存 / 模型根 / 输出目录三条磁盘用量，一键清理缓存（移入回收站，带护栏） |
-| 🚫 | 不做：每文件多连接分段下载、限速、剩余时间估算、下载并发可调（单连接 + 并发 2 是有意取舍；引擎 zip 导入已支持，模型侧没有离线导入） |
-| 🚧 | LoRA 管理、从 ComfyUI 目录直接复制模型、低空间预警 |
-
-### 生成工作台
-
-| 状态 | 功能 |
-| --- | --- |
-| ✅ | Spec 共 17 种模式；工作台 12 张卡片分「核心模式 / 扩展视频 / 专业工具」三组，新建时默认选中**多参考生视频**；故事板、RefMod、局部重绘、配音与回放有各自的整页入口 |
-| ✅ | Ideogram 4.6 图像（`ideogram`）：0 张参考图 = 文生图、1–3 张图片参考 = 编辑，单帧 PNG；`snapback auto/on/off`、`followRefSize`、`euler` / 12 步 / CFG 1.0、`quant dit/text` 支持 `int8` / `bf16`；模型来自 Hugging Face gated 仓库，需手动下载 |
-| ✅ | 素材槽：图片 / 视频 / 音频（原生选择对话框、从作品库选，或从资源管理器拖入桌面 WebView2 窗口），顺序即 `<Picture N>`，图片尺寸修饰（`:max` / `:0.92mp`），上下排序；点击素材可把引用插入提示词光标处 |
-| ✅ | 六段式提示词分区编辑与纯文本双向同步、`@` 选择素材、彩色 `<Picture>` / `<Video>` / `<Audio>` 引用标签、台词标签计数、引用一致性检查 |
-| ✅ | 参数面板：checkpoint / text-encoder（可选，支持主模型根与 ComfyUI 只读目录，选中后以 `--text-encoder` 传给引擎）/ LoRA / 采样 / 输出 / 分部件精度 / 加速与显存 / 专家模式 |
-| ✅ | 帧数网格吸附、尺寸 32 倍数强制，输入时给预览提示，权威值来自后端 |
-| ✅ | 36 组 125 条硬约束分级校验、定位到控件、一键修复 |
-| ✅ | 命令预览（argv / 展示串 / PowerShell / 批处理）与 `.ps1` / `.bat` 导出 |
-| ✅ | 草稿自动保存（1.2 秒防抖）、另存为、删除 |
-| ✅ | 显存与耗时预估，随帧数 / 步数 / 分辨率 / 精度单调变化并分级 |
-| ✅ | 批量 seed 入队（≤50，整批共用一次校验） |
-| ✅ | 批量矩阵：seed × 步数 × 采样器 × 尺寸 × CFG 五轴笛卡尔积，上限 50 |
-| ✅ | 输出文件名模板（`{mode}` `{seed}` `{steps}` `{frames}` `{size}` `{sampler}`），非法模板由校验阻断 |
-| ✅ | 失败即停：失败策略逐任务生效，`stop` 只取消同批排队任务，不影响手动开始的任务 |
-| ✅ | 队列导入导出（schema 1，≤50 条，坏 spec 单条跳过） |
-| ✅ | 配方与示例：保存 / 加载 / 删除配方，5 个只读内置示例一键载入 |
-| ✅ | 故事板编辑器（`#/tools/storyboard`）：多镜卡片 + 时间轴、每镜时长三选一、镜间串接、per-shot 参考、可选全局参考（`--ref`）、语音生成模式、`V30` 校验、导入导出 `storyboard.json`、整板一次渲染 |
-| ✅ | MV 制作（`#/generate/mv`）：歌曲音频 + 歌手参考图 → `h3-mv-spec-v2` 结构化分镜（先预览、确认后落盘）→ 逐镜毫秒切片复用原音频、`ceil(duration*24)` 截帧、完成即落盘可预览、可终止/继续 → ffmpeg 拼接并替换完整歌曲；基础模型 / 画幅 / 分辨率可在首镜成功前切换，项目与最近列表持久化 |
-| ✅ | 提示词助手：工作台「AI 优化」弹窗与工具中心 `#/tools/prompt`；云端自定义 OpenAI 兼容端点或本地 llama.cpp，生成 T2VA / I2VA / FL2VA / L2VA / Ref2VA 的 H3 提示词；参考素材可先做「素材理解」（图片转码 / 视频 5–10 帧 / 音频元数据 + 手写），结果作为 `subject_definitions` 与首尾帧描述的输入 |
-| ✅ | 提示词库：工作台提示词卡「提示词库」，保存片段 / 整段、标签与搜索、追加或替换插入、导入导出 JSON，内置 7 条只读模板（含「配音 · 声音层」） |
-| ✅ | 配音：`#/tools/dub` 单视频 + 提示词，只重生成音频；提示词区「AI 优化」按 `--dub` 规范改写（只写声音层、`<d>[语言]` 台词、2–3 词/秒），规范见 [`docs/usage.md`](docs/usage.md) |
-| ✅ | AI 优化输出语言：H3 / 配音 / FaceFix 均可选中 / English，设置里可保存默认值，`meta.outputLanguage` 回显 |
-| ✅ | 运行时依赖：首次向导与设置页检测 llama.cpp / audio.cpp / FFmpeg，全局已装直接复用，未装可一键安装到应用目录；audio.cpp 支持指定本地目录 / `audiocpp_cli.exe` |
-| ✅ | 音频 · 语音识别（`#/audio/asr`）：选择音频或视频（视频先经 FFmpeg 提取 16 kHz 音轨），用 audio.cpp 的 Qwen3-ASR 转写；支持纯文本与 SRT 字幕（Qwen3-ForcedAligner 词级时间轴），SRT 需显式选择语言 |
-| ✅ | 音频 · 音色克隆（`#/audio/clone`）：参考音色 + 参考内容（可一键用 ASR 提取）+ 最多 1000 字目标文本，从 `audio_models/tts/` 检测并切换 TTS 模型（IndexTTS2.5 / CosyVoice3 / F5-TTS 等，语言随模型更新），分段合成并输出 WAV 到 `{TELA_OUTPUT_DIR}/audio/clone/<jobId>/` 与任务产物 |
-| ✅ | RefMod：`#/tools/refmod` 三步构建向导（参考 → 概念/保留度 → 预检），已有列表支持重命名 / 回收站 / 定位；生成页可挂载多个 RefMod（strength / copies） |
-| ✅ | RefMod 批量创建（一图一任务，最多 50）与外部 `.safetensors` 导入（校验 `refmod_meta`，同名可覆盖） |
-| ✅ | 局部重绘 / FaceFix（`#/tools/inpaint`）：图片 / 视频画布（跟随画布几何）、遮罩导入与 `invert/grow/feather`、`denoise` / `diff-diffusion`、FaceFix、原音轨保留、结果对比；规则 `V34`。**未做**：画刷绘制、逐帧视频遮罩、latent 画布 UI |
-| ✅ | 高级控制：`--guidance` / `--slg` / `--dial`、`:prompt` 引用、RenderSpec 复现与 1:1 回放、`--extend` 续写、SelfLift 两段式 `--latent-upscaler` |
-| 🚧 | 独立示例工程、跨盘 RefMod 移动 / 批量删除 |
-| 🚧 | 长视频分窗与故事板逐镜的批量提示词生成（后置） |
-
-### 队列与作品库
-
-| 状态 | 功能 |
-| --- | --- |
-| ✅ | 串行队列（GPU 独占）、入队即校验、取消整棵进程树、重试为新任务 |
-| ✅ | 进度解析 `step n/m` / `frame n/m` / `NN %`，解析不到只显示阶段与已运行时长，不伪造百分比 |
-| ✅ | 任务详情实时预览：tela 0.5.22 TAEH3 神经解码，约 4 帧/秒；ANSI 半块 120–160 px 或 Kitty 512–768 px，缺解码器时自动回退线性估算（不是最终画质；可下载解码器 / 可关闭） |
-| ✅ | 采样预览卡顿恢复：单飞取帧、端点读入内存返回、SSE / 轮询按 `seq` 单调合并，慢机只跳帧不冻屏 |
-| ✅ | 日志流（ANSI / OSC / Kitty APC 与控制帧去噪）、过滤、搜索、暂停滚动、复制 |
-| ✅ | 失败诊断：22 类常见错误映射为中文可行动建议（含未剪枝 checkpoint 的版本 / 功能限制） |
-| ✅ | 崩溃恢复：`running` 但进程已消失的任务标记为 `interrupted` |
-| ✅ | 任务完成 / 失败 / 取消的应用内通知；渲染期间可阻止系统睡眠 |
-| ✅ | 作品库自动索引（SQLite + 元数据旁车）、网格、过滤、详情、收藏与标签编辑 |
-| ✅ | 批量删除：队列与作品库进入选择模式，只选当前已加载结果；队列仅已结束任务可删，作品库只移除索引、保留磁盘文件；删除后刷新列表 |
-| ✅ | 缩略图磁盘缓存（图片 GDI+；视频在检测到 ffmpeg 时抽帧，否则保持播放图标占位）、Range 流式播放、一键复现、删除（可选连文件一起删，不进回收站） |
-| ✅ | RenderSpec：从 PNG / MP4 / safetensors 内嵌元数据载入参数，支持 1:1 回放；输出区可选择是否写入渲染元数据 |
-| ✅ | 记住上次页面（页面级 hash，默认关闭） |
-| 🚧 | 对比视图、评分、其它批量操作（标签 / 取消 / 删除磁盘文件）与分享 |
-| 🚧 | 任务依赖、定时开始 |
-
-### 平台化
-
-| 状态 | 功能 |
-| --- | --- |
-| ✅ | 引擎检查更新与版本回滚；安装成功后保留引擎包的开关 |
-| ✅ | 三套皮肤——深色「夜幕」/ 浅色「晨曦」/ 赛博「霓虹」——与换肤（设置 → 外观或顶栏循环切换）、设计令牌、可访问性（Radix / 键盘焦点 / Tooltip） |
-| ✅ | 配方库（`#/presets`）：用户配方存 `config/presets/`，另有 5 个只读内置示例 |
-| ✅ | 任务结束的 Windows 通知（窗口不在前台时）与任务栏进度条；可在「设置 → 通用」关闭 |
-| ✅ | `tela serve` 控制台（`#/serve`）：启停、`/health` 状态、释放显存、端点表、局域网二次确认、与渲染互斥 |
-| ✅ | 使用教程（`#/tutorials`，侧栏「设置」下方）：按顺序展示 `resources/tutorials/` 的 8 集视频教程二维码，可放大扫码或用浏览器打开抖音链接 |
-| 🚧 | `tela serve` 在线试调表单（端点卡目前只提供 curl 复制） |
-| 🚧 | `tela quantize` 向导（工具页已留位，排期归平台化） |
-| 🚧 | 其余快捷键（`Ctrl+K` / `Ctrl+O` / `Ctrl+L` / `F1` / `Esc`；已实现 `Ctrl+Enter`、`Ctrl+S`、`Ctrl+,`、`Ctrl+1…8`、`F5`）、多语言、便携模式 |
-| 🚧 | Authenticode 代码签名（安装包与 exe 目前未签名） |
-
-明确不做：节点图 / 连线工作流、模型训练、视频剪辑时间线、云端推理、CPU 推理，以及 Linux / macOS GUI。
-
-### 已知限制
-
-- **非受支持硬件未做真机验证**：启动阻断、支持范围解释、引擎安装拦截与显存预估降级都有自动化测试，
-  但开发者手上只有 RTX 5090；A100 / H100 等仍需真实机器验证。`sm_75`（RTX 20 / GTX 16）的
-  自编译内核路径同样缺少本机真实硬件验证。
-- **提示词助手没有端到端渲染验收**：本地 llama.cpp 与云端 mock 均已实测，但生成的 H3 / 配音 /
-  FaceFix 提示词还没有交给真实 tela 渲染评估效果，在真实模型上的 OOM 边界也未验证。
-- **模型没有离线 zip 导入**，`quantize` 与 `serve` 在线试调仍是计划项。
-- 安装包与 exe **未签名**，Windows SmartScreen 可能提示未知发布者。
+- [`docs/directory.md`](docs/directory.md) —— 源码结构、前端路由、安装后的数据布局、模型根与引擎读取规则。
+- [`docs/feature-list.md`](docs/feature-list.md) —— 功能清单（已完成 / 计划中 / 明确不做）与已知限制。
 
 ## 协议与上游依赖
 
@@ -567,8 +295,12 @@ Tela Desktop 本身不打包 tela 引擎（除非构建时显式传入 `-EngineD
 
 ## 版本记录
 
-当前 `0.19.0`（2026-12-26）。最近几个版本的要点：
+当前 `0.19.1`（2026-12-27）。最近几个版本的要点：
 
+- **0.19.1** —— 修复客户端自动更新报「无法启动更新程序（[WinError 2] 系统找不到指定的文件。）」：
+  不再把裸名 `powershell.exe` 交给系统查找，改为先解析到绝对路径（System32 / `PATH` / pwsh），
+  并在系统没有可用 PowerShell 时用 `cmd.exe` 批处理助手兜底；启动失败时错误详情会列出每个
+  启动器与工作目录的失败原因。已在 0.19.0 及更早版本的用户需要手动安装一次本版本。
 - **0.19.0** —— 新增 Ideogram 4.6 图像模式（`ideogram`：0 张参考图 = 文生图、1–3 张图片参考 =
   编辑，单帧 PNG，`snapback` / `followRefSize`，`euler` / 12 步 / CFG 1.0，`quant.dit` 仅
   `int8` / `bf16`）；模型扫描、doctor 与能力探测识别 `ideogram4` 家族；规则 36（`V36_*`）与
