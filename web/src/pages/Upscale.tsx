@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "../lib/api";
 import { bytes } from "../lib/format";
 import { roleOptions } from "../lib/modelOptions";
+import type { ModelOption } from "../lib/modelOptions";
 import { useCommandPreview, useModels, useValidation } from "../lib/queries";
 import { queueHash } from "../lib/router";
 import type { AssetProbe, Spec } from "../lib/types";
@@ -46,6 +47,36 @@ const EMPTY_UPSCALE: UpscaleBlock = {
 
 function basename(path: string): string {
   return path.split(/[\\/]/).pop() ?? "";
+}
+
+/**
+ * `roleOptions` writes a bare filename for files directly under the primary
+ * root's role dir. The upscale page always sends the full path instead: tela
+ * accepts it everywhere, and validation then checks the same file the engine
+ * will open.
+ */
+function withAbsoluteValues(options: ModelOption[]): ModelOption[] {
+  return options.map((option) => ({
+    ...option,
+    value: option.entry?.path || option.value,
+  }));
+}
+
+/** Find the catalog option behind a value that may still be a bare filename. */
+function matchOption(options: ModelOption[], value: string): ModelOption | undefined {
+  const want = value.trim();
+  if (!want) return undefined;
+  const exact = options.find((option) => option.value === want);
+  if (exact) return exact;
+  const named = options.find(
+    (option) => option.entry?.name === want || option.entry?.relPath === want,
+  );
+  if (named) return named;
+  const lower = want.toLowerCase();
+  return options.find((option) => {
+    const candidate = option.value.toLowerCase();
+    return candidate.endsWith(`/${lower}`) || candidate.endsWith(`\\${lower}`);
+  });
 }
 
 /**
@@ -123,17 +154,21 @@ export function UpscalePage({
   }, [sourcePath]);
 
   const modelOptions = useMemo(
-    () => roleOptions(modelsQuery.data?.models, "upscale"),
+    () => withAbsoluteValues(roleOptions(modelsQuery.data?.models, "upscale")),
     [modelsQuery.data],
   );
   const vaeOptions = useMemo(
     () =>
-      roleOptions(modelsQuery.data?.models, "vae").filter((option) =>
-        /relayvsr|seedvr/i.test(option.value),
+      withAbsoluteValues(
+        roleOptions(modelsQuery.data?.models, "vae").filter((option) =>
+          /relayvsr|seedvr/i.test(option.value),
+        ),
       ),
     [modelsQuery.data],
   );
   const block = spec?.upscale ?? EMPTY_UPSCALE;
+  const modelValue = matchOption(modelOptions, block.model)?.value ?? block.model;
+  const vaeValue = matchOption(vaeOptions, block.vae)?.value ?? block.vae;
   const issues = validation.data?.issues ?? [];
   const blocks = validation.data?.summary.block ?? 0;
 
@@ -146,6 +181,28 @@ export function UpscalePage({
       return draft;
     });
   };
+
+  // Older drafts hold bare filenames; the engine resolves them under the role
+  // dir, but the CLI contract we want is always an absolute path. Promote them
+  // once the catalog is loaded so validation and argv see the same file.
+  useEffect(() => {
+    if (!spec || modelOptions.length === 0) return;
+    const model = spec.upscale?.model ?? "";
+    const vae = spec.upscale?.vae ?? "";
+    const nextModel = matchOption(modelOptions, model)?.value ?? model;
+    const nextVae = matchOption(vaeOptions, vae)?.value ?? vae;
+    if (nextModel === model && nextVae === vae) return;
+    setSpec((current) => {
+      if (!current?.upscale) return current;
+      const draft = structuredClone(current);
+      draft.upscale!.model = nextModel;
+      draft.upscale!.vae = nextVae;
+      return draft;
+    });
+    // `spec` is intentionally omitted: re-running on every keystroke would
+    // rewrite the field while the user edits the model path by hand.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modelsQuery.data]);
 
   const pickSource = async () => {
     try {
@@ -271,7 +328,7 @@ export function UpscalePage({
             <label className="field" data-field="upscale.model">
               <span className="field-label">超分模型</span>
               <Select
-                value={block.model}
+                value={modelValue}
                 onChange={(event) =>
                   patch((draft) => {
                     draft.upscale = { ...(draft.upscale ?? EMPTY_UPSCALE), model: event.target.value };
@@ -284,8 +341,8 @@ export function UpscalePage({
                     {option.label}
                   </option>
                 ))}
-                {block.model && !modelOptions.some((option) => option.value === block.model) && (
-                  <option value={block.model}>{block.model}（未在模型目录中）</option>
+                {modelValue && !modelOptions.some((option) => option.value === modelValue) && (
+                  <option value={modelValue}>{modelValue}（未在模型目录中）</option>
                 )}
               </Select>
               <span className="field-hint">
@@ -314,7 +371,7 @@ export function UpscalePage({
               <label className="field" data-field="upscale.vae">
                 <span className="field-label">VAE（可留空自动发现）</span>
                 <Select
-                  value={block.vae}
+                  value={vaeValue}
                   onChange={(event) =>
                     patch((draft) => {
                       draft.upscale = { ...(draft.upscale ?? EMPTY_UPSCALE), vae: event.target.value };
@@ -327,8 +384,8 @@ export function UpscalePage({
                       {option.label}
                     </option>
                   ))}
-                  {block.vae && !vaeOptions.some((option) => option.value === block.vae) && (
-                    <option value={block.vae}>{block.vae}</option>
+                  {vaeValue && !vaeOptions.some((option) => option.value === vaeValue) && (
+                    <option value={vaeValue}>{vaeValue}</option>
                   )}
                 </Select>
               </label>

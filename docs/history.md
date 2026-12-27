@@ -42,13 +42,20 @@
 >
 > 测试：`tests/` 新增 upscale 用例（`test_spec.py`、`test_command.py`、`test_runner.py`、
 > `test_validate.py`（含 parametrize）、`test_engine.py`、`test_models.py` / `test_manifest.py` /
-> `test_modelplan.py` / `test_estimate.py`、`test_pathalias.py`）。`pytest`（全量）**1593 passed**
-> （首跑曾有一次 `test_downloads_start_and_complete` 的文件系统偶发失败，单独重跑与二次全量均通过）；
-> `tsc --noEmit` 0 error；`vite build` 通过（`index-v6112hdR.js` 1,007.40 kB / `index-B1QF8wK5.css`
-> 138.51 kB）；`python -m app.main --smoke-test` 通过（`version 0.20.0`）；`build.ps1 -Version 0.20.0`
+> `test_modelplan.py` / `test_estimate.py`、`test_pathalias.py`）。`pytest`（全量）**1594 passed**
+> （含超分模型 / VAE 裸文件名按模型根解析的回归；首跑曾有一次 `test_downloads_start_and_complete`
+> 的文件系统偶发失败，单独重跑与二次全量均通过）；`tsc --noEmit` 0 error；`vite build` 通过；
+> `python -m app.main --smoke-test` 通过（`version 0.20.0`）；`build.ps1 -Version 0.20.0`
 > 完整流水线通过（前端、PyInstaller、冒烟、NSIS），冒烟 `/api/health` 为 `version 0.20.0`；安装包
-> `dist\TelaDesktop-Setup-0.20.0.exe` 24,161,941 B（FileVersion/ProductVersion `0.20.0`，SHA256
-> `16A3D1825DA4F047727C412FF34E82AFBB163C6899BD1F3008A1756077335D55`，`F:\TelaStudio-发布` 同哈希）。
+> `dist\TelaDesktop-Setup-0.20.0.exe` 24,163,689 B（FileVersion/ProductVersion `0.20.0`，SHA256
+> `22F878B268D34AFD44DB8D924DF3098C156B6188E1B27CA47CBF02A3B8EA0782`，`F:\TelaStudio-发布` 同哈希）。
+>
+> **业务修复（2026-12-27，同一版本重打包）**：超分页截图反馈「目录里有模型，校验仍报
+> `V37_MODEL_MISSING` / `V37_VAE`」。原因是下拉框给的是裸文件名（`relayvsr_x2_…safetensors`），
+> 引擎会在 `upscale_models/` / `vae/` 下解析，而规则 37 直接对字符串做 `Path(...).is_file()`（按进程
+> cwd 判定）。修复：`_rule_upscale` 新增 `_upscale_resolved()`，裸名先查模型目录条目、再按
+> `upscale_models/` 与 `vae/` 解析；`Upscale.tsx` 的模型 / VAE 选项改为绝对路径，并在目录加载后把
+> 旧草稿里的裸文件名自动提升。新增回归测试 `test_upscale_bare_model_and_vae_names_resolve_via_catalog`。
 >
 > **真机验收（2026-12-27，tela 0.6.1 + RelayVSR x2 + x2 VAE，RTX 5090）**：用应用自己的
 > `prepare_spec` / `validate_spec`（0 block）/ `build_upscale_args` 构建命令并在真实引擎上跑通——

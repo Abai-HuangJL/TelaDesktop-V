@@ -2370,3 +2370,29 @@ def test_upscale_skips_h3_only_rules() -> None:
     for code in ("V03_FRAMES_GRID", "V04_DIM_MULTIPLE", "V05_OUTPUT_KIND", "V17_LOW_VRAM_INT4", "V14_LCM_NO_LORA"):
         assert code not in codes, code
     assert "V35_PROMPT_REQUIRED" not in codes
+
+
+def test_upscale_bare_model_and_vae_names_resolve_via_catalog(tmp_path: Path) -> None:
+    """The page can store bare filenames; the engine resolves them under
+    upscale_models/ and vae/. Validation must not demand an absolute path."""
+    root = tmp_path / "models"
+    (root / "upscale_models").mkdir(parents=True)
+    (root / "upscale_models" / "relayvsr_x2_lightx2v_int8_convrot.safetensors").write_bytes(b"w")
+    (root / "vae").mkdir(parents=True)
+    (root / "vae" / "relayvsr_flash_vae_x2_fp32.safetensors").write_bytes(b"w")
+    source = tmp_path / "a.png"
+    source.write_bytes(b"png")
+    spec = prepare_spec(
+        {
+            "mode": "upscale",
+            "upscale": {
+                "source": str(source),
+                "model": "relayvsr_x2_lightx2v_int8_convrot.safetensors",
+                "vae": "relayvsr_flash_vae_x2_fp32.safetensors",
+                "scale": 2,
+            },
+        }
+    )[0]
+    ctx = _upscale_ctx()
+    ctx.models = scan_models(root)
+    assert not [code for code in _codes(validate_spec(spec, ctx)) if code.startswith("V37_")]

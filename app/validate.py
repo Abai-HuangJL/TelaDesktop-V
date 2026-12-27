@@ -2857,6 +2857,34 @@ _UPSCALE_MODEL_EXTS = {".safetensors", ".gguf", ".bin", ".pt", ".ckpt"}
 _UPSCALE_SCALE_IN_NAME = re.compile(r"(?:^|[_-])x([248])(?:[_.]|$)", re.I)
 
 
+def _upscale_resolved(ctx: ValidationContext, value: str, role: str) -> str:
+    """Resolve a bare upscaler model / VAE name against the model roots.
+
+    The page passes absolute paths, but a saved draft or a hand-picked catalog
+    value can still be a filename relative to the role directory (the engine
+    resolves ``upscale_models/<name>`` and ``vae/<name>`` the same way). Checking
+    the raw string against the process cwd falsely reported V37_MODEL_MISSING /
+    V37_VAE even though the file was right there.
+    """
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    path = Path(text).expanduser()
+    if path.is_absolute() or path.drive:
+        return str(path)
+    if ctx.models:
+        item = find_model(ctx.models, text, role)
+        if item is not None and item.get("path"):
+            return str(item["path"])
+        root = str(ctx.models.get("root") or "").strip()
+        if root:
+            for dirname in ROLE_DIRS.get(role, ()):
+                candidate = Path(root) / dirname / text
+                if candidate.is_file():
+                    return str(candidate)
+    return text
+
+
 def _upscale_model_problem(spec: dict[str, Any], ctx: ValidationContext, model: str) -> tuple[str, str] | None:
     """Return (code, message) when the selected upscaler model is unusable."""
     suffix = Path(model).suffix.lower()
@@ -2866,7 +2894,7 @@ def _upscale_model_problem(spec: dict[str, Any], ctx: ValidationContext, model: 
         item = find_model(ctx.models, model, "upscale") or find_model(ctx.models, model, None)
         if item is not None and item.get("role") and item.get("role") != "upscale":
             return ("V37_MODEL_KIND", f"选中的是 {item.get('role')} 角色文件，不是超分模型")
-    if not Path(model).is_file():
+    if not Path(_upscale_resolved(ctx, model, "upscale")).is_file():
         return ("V37_MODEL_MISSING", "超分模型文件不存在")
     return None
 
@@ -2957,7 +2985,7 @@ def _rule_upscale(spec: dict[str, Any], ctx: ValidationContext, issues: list[dic
             )
 
     vae = str(block.get("vae") or "").strip()
-    if vae and not Path(vae).is_file():
+    if vae and not Path(_upscale_resolved(ctx, vae, "vae")).is_file():
         _add(
             issues,
             "V37_VAE",
