@@ -22,7 +22,7 @@ import {
   usePageMeta,
 } from "../components/ui";
 
-const ROLE_ORDER = ["diffusion", "text_encoder", "vae", "lora", "refmod"];
+const ROLE_ORDER = ["diffusion", "text_encoder", "vae", "lora", "refmod", "upscale"];
 const CRITICAL_ROLES = ["diffusion", "vae"];
 // What a first render needs; the manifest plan for it drives the download hint.
 const defaultSpecSnapshot = { mode: DEFAULT_MODE };

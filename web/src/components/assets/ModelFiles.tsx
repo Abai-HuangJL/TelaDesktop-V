@@ -20,13 +20,14 @@ import {
   Spinner,
 } from "../ui";
 
-const ROLE_ORDER = ["diffusion", "text_encoder", "vae", "lora", "refmod"];
+const ROLE_ORDER = ["diffusion", "text_encoder", "vae", "lora", "refmod", "upscale"];
 const ROLE_LABELS: Record<string, string> = {
   diffusion: "DiT / Checkpoint",
   text_encoder: "文本编码器",
   vae: "VAE",
   lora: "LoRA",
   refmod: "RefMod",
+  upscale: "超分模型",
 };
 /** Files the engine opens by fixed name; importing into these roles is pointless. */
 const FIXED_NAME_ROLES = new Set(["text_encoder", "vae"]);
