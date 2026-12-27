@@ -35,6 +35,7 @@ from .command import (
     build_refmod_args,
     build_replay_args,
     build_storyboard_args,
+    build_upscale_args,
     default_output_path,
     format_command_line,
     storyboard_payload,
@@ -302,6 +303,7 @@ class JobRunner:
         run_output = aliases.output if aliases else output_path
         is_storyboard = str(runtime_spec.get("mode") or "") == "storyboard"
         is_replay = str(runtime_spec.get("mode") or "") == "replay"
+        is_upscale = str(runtime_spec.get("mode") or "") == "upscale"
         shots_path = root / "assets" / "storyboard.json"
         # Everything below runs after ``store.create`` and the alias plan. A
         # failure here must undo both, exactly like the refusal branch below:
@@ -352,6 +354,11 @@ class JobRunner:
                     runtime_spec,
                     output_path=run_output or output_path,
                 )]
+            elif is_upscale:
+                argv = ["tela.exe", *build_upscale_args(
+                    runtime_spec,
+                    output_path=run_output or output_path,
+                )]
             else:
                 argv = ["tela.exe", *build_args(
                     runtime_spec,
@@ -377,6 +384,8 @@ class JobRunner:
                 )]
             elif is_replay:
                 shown = ["tela.exe", *build_replay_args(prepared, output_path=output_path)]
+            elif is_upscale:
+                shown = ["tela.exe", *build_upscale_args(prepared, output_path=output_path)]
             else:
                 shown = ["tela.exe", *build_args(
                     prepared,
@@ -395,6 +404,8 @@ class JobRunner:
                 message = f"无法写入镜头文件：{shots_path}"
             elif is_refmod:
                 message = "无法准备 RefMod 命令"
+            elif is_upscale:
+                message = "无法准备超分命令"
             else:
                 message = "无法准备渲染命令"
             raise JobError(message, "JOB_SUBMIT_FAILED", str(exc)) from exc
@@ -748,7 +759,12 @@ class JobRunner:
         stored_argv = list(job.get("argv") or [])
         body = stored_argv[1:] if stored_argv else []
         body = self._preview_body(body)
-        extra = list(engine.get("previewArgs") or []) if body[:1] == ["render"] else []
+        is_upscale_job = str(job_spec.get("mode") or "") == "upscale"
+        extra = (
+            list(engine.get("previewArgs") or [])
+            if body[:1] == ["render"] and not is_upscale_job
+            else []
+        )
         preview_meta = dict(engine.get("preview") or {})
         # A preview is only meaningful for a render body; ``refmod`` has no
         # ``--preview`` flag.  Reading the setting per job means toggling it
@@ -758,7 +774,9 @@ class JobRunner:
         except Exception:  # noqa: BLE001 - a broken setting must not block a render
             preview_enabled = False
         preview_decoder = (
-            PreviewDecoder() if body[:1] == ["render"] and preview_enabled else None
+            PreviewDecoder()
+            if body[:1] == ["render"] and preview_enabled and not is_upscale_job
+            else None
         )
         # Kitty is an *additive* transport: the engine still paints the
         # half-block rows around each image.  Keeping the ANSI decoder alive

@@ -974,7 +974,7 @@ def _rule_prompt_sections(spec: dict[str, Any], ctx: ValidationContext, issues: 
 # Modes that never read ``assets/prompt.txt``: storyboard renders per-shot
 # prompts (``--shots``), refmod writes a safetensors tensor, replay reuses the
 # embedded RenderSpec (``--from``), and dub has its own V32_DUB_PROMPT rule.
-PROMPTLESS_MODES = frozenset({"storyboard", "refmod", "replay", "dub"})
+PROMPTLESS_MODES = frozenset({"storyboard", "refmod", "replay", "dub", "upscale"})
 
 
 def _rule_prompt_required(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]) -> None:

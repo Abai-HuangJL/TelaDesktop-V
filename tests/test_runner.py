@@ -1587,3 +1587,87 @@ def test_refmod_existing_target_is_refused_before_queueing(
     # The render case is covered above; keep the helper's contract pinned too.
     assert runner._preview_body(["render", "--ref", "a.png"]) == ["render", "--ref", "a.png"]
     assert runner._preview_body(["refmod", "--ref", "a.png"]) == ["refmod", "--ref", "a.png"]
+
+
+def _upscale_runner_context():
+    from app.validate import ValidationContext
+
+    return ValidationContext(
+        engine_version="0.6.1",
+        capabilities={
+            "version": "0.6.1",
+            "flags": ["--seed", "--crf", "--pix-fmt", "--metadata", "--name", "--upscaler"],
+            "upscaler": True,
+        },
+    )
+
+
+def test_upscale_submit_builds_upscale_argv_and_collects_artifact(
+    tmp_path: Path, fake_engine: Path
+) -> None:
+    source = tmp_path / "src.png"
+    source.write_bytes(b"png")
+    model = tmp_path / "models" / "upscale_models" / "up.safetensors"
+    model.parent.mkdir(parents=True)
+    model.write_bytes(b"w")
+    runner, store, _events, _out = _runner(
+        tmp_path,
+        fake_engine,
+        validation_context=_upscale_runner_context(),
+    )
+    spec = {
+        "mode": "upscale",
+        "upscale": {"source": str(source), "model": str(model), "scale": 2},
+        "output": {"dir": str(tmp_path / "out"), "name": "src-up.png"},
+    }
+    job = runner.submit(spec, title="超分 · src.png")
+    argv = job["argv"]
+    assert argv[1] == "render", argv
+    assert argv[argv.index("-i") + 1] == str(source)
+    assert argv[argv.index("--upscaler") + 1] == f"{model}:x2"
+    assert "--checkpoint" not in argv
+    assert "--prompt" not in argv
+    assert "--frames" not in argv
+    finished = _wait(store, job["id"])
+    assert finished["status"] == "succeeded", finished
+    assert any(item["path"].endswith("src-up.png") for item in finished["artifacts"])
+
+
+def test_upscale_job_does_not_append_preview_args(
+    tmp_path: Path, fake_engine: Path, monkeypatch
+) -> None:
+    import subprocess as sp
+
+    captured: dict = {}
+    real_popen = sp.Popen
+
+    def spy(argv, **kwargs):
+        captured.setdefault("argv", list(argv))
+        return real_popen(argv, **kwargs)
+
+    monkeypatch.setattr(sp, "Popen", spy)
+
+    source = tmp_path / "src.png"
+    source.write_bytes(b"png")
+    model = tmp_path / "models" / "upscale_models" / "up.safetensors"
+    model.parent.mkdir(parents=True)
+    model.write_bytes(b"w")
+    runner, store, _events, out_dir = _runner(
+        tmp_path,
+        fake_engine,
+        validation_context=_upscale_runner_context(),
+        preview_args=["--preview", "on"],
+        preview_meta={"source": "linear", "transport": "ansi", "fps": 0},
+    )
+    job = runner.submit(
+        {
+            "mode": "upscale",
+            "upscale": {"source": str(source), "model": str(model), "scale": 2},
+            "output": {"dir": str(out_dir), "name": "src-up.png"},
+        }
+    )
+    finished = _wait(store, job["id"])
+    assert finished["status"] == "succeeded", finished
+    spawned = captured["argv"]
+    assert "--preview" not in spawned, spawned
+    assert "--upscaler" in spawned, spawned
