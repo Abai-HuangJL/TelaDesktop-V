@@ -148,9 +148,11 @@ export function ErrorCard({
 export function ArtifactList({
   artifacts,
   onReveal,
+  onUpscale,
 }: {
   artifacts: { path: string; sizeBytes: number; kind: string }[];
   onReveal?: () => void;
+  onUpscale?: (path: string) => void;
 }) {
   const [broken, setBroken] = useState<Record<string, boolean>>({});
   const [audition, setAudition] = useState<string | null>(null);
@@ -187,6 +189,11 @@ export function ArtifactList({
             {onReveal && (
               <Button variant="ghost" size="sm" onClick={onReveal}>
                 定位
+              </Button>
+            )}
+            {onUpscale && (isImage || isVideo) && (
+              <Button variant="ghost" size="sm" onClick={() => onUpscale(item.path)}>
+                超分
               </Button>
             )}
             {(isImage || isVideo) && !broken[item.path] && (

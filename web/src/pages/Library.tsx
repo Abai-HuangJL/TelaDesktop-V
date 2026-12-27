@@ -21,6 +21,7 @@ import {
 import { LibraryCard, MediaPreview } from "../components/library/LibraryCard";
 import { SelectionBar } from "../components/SelectionBar";
 import { bytes, dateTime } from "../lib/format";
+import { upscaleHash } from "../lib/router";
 
 const PAGE_SIZE = 48;
 
@@ -545,6 +546,17 @@ export function LibraryPage({
                   >
                     一键复现
                   </Button>
+                  {(detail.kind === "image" || detail.kind === "video") && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={<Wand2 size={13} />}
+                      disabled={!detail.exists}
+                      onClick={() => onNavigate(upscaleHash(detail.path))}
+                    >
+                      超分
+                    </Button>
+                  )}
                   <Button
                     variant="secondary"
                     size="sm"

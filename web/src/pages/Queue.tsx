@@ -10,6 +10,7 @@ import { JobList, isDeletableJob } from "../components/queue/JobList";
 import { EmptyDetail, JobDetail } from "../components/queue/JobDetail";
 import { QueueActions } from "../components/queue/JobList";
 import { SelectionBar } from "../components/SelectionBar";
+import { upscaleHash } from "../lib/router";
 
 const SELECTED_KEY = "tela-queue-selected";
 
@@ -270,6 +271,9 @@ export function QueuePage({ initialJobId = "" }: { initialJobId?: string }) {
               onReveal={() => selected && reveal.mutate(selected.id)}
               onOpenLibrary={() => {
                 window.location.hash = "#/library";
+              }}
+              onUpscale={(path) => {
+                window.location.hash = upscaleHash(path);
               }}
             />
           )}

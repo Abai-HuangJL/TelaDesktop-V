@@ -290,12 +290,14 @@ export function JobDetail({
   logsLoading,
   onReveal,
   onOpenLibrary,
+  onUpscale,
 }: {
   job: Job;
   logs: JobLogLine[];
   logsLoading: boolean;
   onReveal?: () => void;
   onOpenLibrary?: () => void;
+  onUpscale?: (path: string) => void;
 }) {
   const progress = job.progress;
   // ``outputPath`` is empty when the spec left the directory to the engine
@@ -396,7 +398,7 @@ export function JobDetail({
           )}
         </header>
         <div className="wb-card-body">
-          <ArtifactList artifacts={job.artifacts} onReveal={onReveal} />
+          <ArtifactList artifacts={job.artifacts} onReveal={onReveal} onUpscale={onUpscale} />
           <p className="muted small">图片显示缩略图，视频可直接播放，音频可点「试听」；完整参数与一键复现在作品库。</p>
         </div>
       </section>
