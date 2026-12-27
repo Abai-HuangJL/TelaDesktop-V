@@ -23,6 +23,7 @@
 - 产物（2026-12-27，**`0.20.0`** 图像 / 视频超分；`build.ps1 -Version 0.20.0` 完整流水线通过、冒烟 `version 0.20.0`；未内置引擎）：
   - `dist\TelaDesktop-Setup-0.20.0.exe` —— NSIS 安装包（24,164,246 字节，FileVersion/ProductVersion `0.20.0`，SHA256 `2FE499329C4FF7BB779A59B4EE1774B43EDE3875B49E92AC8855723630ACFDB8`）。
   - `F:\TelaStudio-发布\TelaDesktop-Setup-0.20.0.exe` —— 工作区外发布副本（SHA256 与本次构建相同）。
+  - **已发布 GitHub Release 为 `v0.20.0`**：<https://github.com/mailzwj/TelaDesktop/releases/tag/v0.20.0>（安装包 `TelaDesktop-Setup-0.20.0.exe`，24,164,246 字节，SHA256 `2FE499329C4FF7BB779A59B4EE1774B43EDE3875B49E92AC8855723630ACFDB8`，发布说明取自 `docs/release-0.20.0.md`）。
 - 产物（2026-12-27，**`0.19.1`** 客户端自动更新启动修复；`build.ps1 -Version 0.19.1 -SkipWeb` 流水线通过、冒烟 `version 0.19.1`；未内置引擎）：
   - `dist\TelaDesktop-Setup-0.19.1.exe` —— NSIS 安装包（24,148,735 字节，FileVersion/ProductVersion `0.19.1`，SHA256 `14D50879FB843F78689FF9F4E4BC9986F7E2688D5E46CE7441DDDC942B7AA7AE`）。
   - `F:\TelaStudio-发布\TelaDesktop-Setup-0.19.1.exe` —— 工作区外发布副本（SHA256 与本次构建相同）。GitHub Release 由维护者发布；已在 0.19.0 及更早版本的用户需手动安装一次本版本以取得新的更新启动逻辑。
