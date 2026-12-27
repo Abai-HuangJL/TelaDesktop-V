@@ -869,5 +869,24 @@ def test_cached_capabilities_backfills_the_derived_fields(
     assert cached is not None
     assert cached["probeVersion"] == 4
     assert cached["ideogram"] is True
+    assert cached["upscaler"] is True
     assert cached["modelFamilies"] == ["h3", "ideogram4"]
     assert cached["storyboardMaxShots"] == 64
+
+
+def test_capabilities_upscaler_is_version_gated(
+    manager: EngineManager, tmp_path: Path, monkeypatch, fake_probe
+) -> None:
+    monkeypatch.setattr(engine_module.paths, "capabilities_dir", lambda: tmp_path / "capabilities")
+    help_text = "Usage: tela render --prompt <text> --steps <n>\n"
+
+    manager.install_zip(make_engine_zip(tmp_path / "0.5.18.zip", "0.5.18"))
+    monkeypatch.setattr(engine_module, "run_capture", lambda *a, **k: (0, help_text))
+    assert manager.capabilities(refresh=True)["upscaler"] is False
+
+    monkeypatch.setattr(engine_module, "run_capture", fake_probe)
+    manager.install_zip(make_engine_zip(tmp_path / "0.5.19.zip", "0.5.19"))
+    monkeypatch.setattr(engine_module, "run_capture", lambda *a, **k: (0, help_text))
+    capped = manager.capabilities(refresh=True)
+    assert capped["upscaler"] is True
+    assert capped["probeVersion"] == engine_module.CAPABILITY_PROBE_VERSION

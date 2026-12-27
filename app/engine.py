@@ -54,7 +54,7 @@ GITHUB_REPO = "sfumato-ai/tela"
 # Bump when ``capabilities()`` learns a new value-level field.  Old cache files
 # were written by an older probe; without the bump an upgraded app keeps
 # serving them and the new fields look "unsupported" until a manual refresh.
-CAPABILITY_PROBE_VERSION = 5
+CAPABILITY_PROBE_VERSION = 6
 
 
 class EngineError(Exception):
@@ -395,6 +395,7 @@ class EngineManager:
         # The server reads this path directly; an old cache that predates these
         # fields must still expose them without forcing a fresh probe.
         data.setdefault("ideogram", version_key(version) >= (0, 5, 21))
+        data.setdefault("upscaler", version_key(version) >= (0, 5, 19))
         data.setdefault(
             "modelFamilies", ["h3", "ideogram4"] if version_key(version) >= (0, 5, 21) else ["h3"]
         )
@@ -421,6 +422,7 @@ class EngineManager:
             cached.setdefault("latentUpscaler", version_key(version) >= (0, 5, 20))
             cached.setdefault("unprunedCheckpoints", version_key(version) >= (0, 5, 21))
             cached.setdefault("ideogram", version_key(version) >= (0, 5, 21))
+            cached.setdefault("upscaler", version_key(version) >= (0, 5, 19))
             cached.setdefault(
                 "modelFamilies", ["h3", "ideogram4"] if version_key(version) >= (0, 5, 21) else ["h3"]
             )
@@ -467,6 +469,8 @@ class EngineManager:
             # Ideogram 4.6 arrived in 0.5.21; the family list stays "h3" on
             # older engines so the UI does not offer an unloadable model line.
             "ideogram": version_key(version) >= (0, 5, 21),
+            # Standalone super-resolution (`--upscaler`) arrived in 0.5.19.
+            "upscaler": version_key(version) >= (0, 5, 19),
             "modelFamilies": ["h3", "ideogram4"] if version_key(version) >= (0, 5, 21) else ["h3"],
             "storyboardMaxShots": storyboard_max_shots(version),
             # ``--preview vae`` hard-fails a render when the TAEH3 file is
