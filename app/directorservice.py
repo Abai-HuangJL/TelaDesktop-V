@@ -16,7 +16,6 @@ from typing import Any, Callable
 
 from . import director_lint, director_prompt, directorspec, mvmedia
 from .director import DirectorError, DirectorStore, normalize_render
-from .mv import shot_frames
 
 log = logging.getLogger(__name__)
 
@@ -538,7 +537,9 @@ class DirectorService:
         shot["status"] = "queued"
         shot["error"] = ""
         shot["attempts"] = int(shot.get("attempts") or 0) + 1
-        generation, keep = shot_frames(float(shot.get("durationS") or 0))
+        duration = float(shot.get("durationS") or 0)
+        generation = directorspec.render_frames(duration)
+        keep = directorspec.target_frames(duration)
         shot["generationFrames"] = generation
         shot["keepFrames"] = keep
         self._patch_shot(project_id, index, shot)

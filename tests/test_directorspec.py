@@ -2,8 +2,13 @@ from __future__ import annotations
 
 import pytest
 
-from app.directorspec import build_asset_spec, build_asset_upscale_spec, build_shot_spec
-from app.mv import shot_frames
+from app.directorspec import (
+    build_asset_spec,
+    build_asset_upscale_spec,
+    build_shot_spec,
+    render_frames,
+    target_frames,
+)
 
 
 def _project() -> dict:
@@ -111,10 +116,28 @@ def test_build_shot_spec_keeps_slot_order_and_generates_audio() -> None:
     assert spec["refs"][0]["sizeExpr"] == "max"
     assert spec["audio"] == {"mode": "generate", "path": ""}
     assert spec["prompt"]["fileMode"] is True
-    generation, keep = shot_frames(8.0)
-    assert spec["output"]["frames"] == generation
+    assert spec["output"]["frames"] == render_frames(8.0)
     assert spec["output"]["megapixels"] == 0.5
     assert spec["latentUpscale"]["enabled"] is True
+
+
+def test_director_frames_follow_the_actual_duration() -> None:
+    # 6 s × 24 fps = 144 target frames; H3's 5+17k grid forces the render to 158.
+    assert target_frames(6.0) == 144
+    assert render_frames(6.0) == 158
+    # An on-grid duration needs no enlargement.
+    assert target_frames(8.0) == 192
+    assert render_frames(8.0) == 192
+    # Fractional durations round to the nearest frame; the render still snaps up.
+    assert target_frames(6.5) == 156
+    assert render_frames(6.5) == 158
+    # Director no longer pads like MV (MV would ask for 192 frames for 7 s).
+    from app.mv import shot_frames
+
+    assert target_frames(7.0) == 168
+    assert render_frames(7.0) == 175
+    assert shot_frames(7.0) == (192, 168)
+    assert render_frames(7.0) != shot_frames(7.0)[0]
 
 
 def test_build_shot_spec_can_disable_self_lift_and_change_megapixels() -> None:

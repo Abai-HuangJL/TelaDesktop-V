@@ -1064,9 +1064,11 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
 - 编译：复用 `prompt_h3.build_messages(..., extra_system=DIRECTOR_CONTRACT)`，强制 `output_language="en"`；
   `labels` 按槽位 1..N；`textOnly` 资产的 `definition` 作为文字档写入 brief。
 - 渲染：每段 `build_minimal_spec("ref2va-multi")` + refs 按槽位顺序 + `audio={"mode":"generate"}` +
-  `output.frames = shot_frames(durationS)[0]`；默认 `megapixels=0.5`、SelfLift `{enabled:true,stage1Steps:5,scale:2.0}`，
-  可改可关。截帧用 `mvmedia.trim_shot(..., audio_segment=None)`（保留内嵌音轨），合成用
-  `concat_shots(..., keep_audio=True)`。
+  `output.frames = directorspec.render_frames(durationS)`（实际时长 × 24 向上吸到 H3 `5+17k`；**不沿用**
+  `mv.shot_frames` 的 `floor+1` 秒生成）；保留帧 `keepFrames = target_frames(durationS)`（`round(24 × durationS)`）。
+  引擎原始产物落 `raw/`，截帧落 `shots/shot_00N.mp4`；默认 `megapixels=0.5`、SelfLift
+  `{enabled:true,stage1Steps:5,scale:2.0}`，可改可关。截帧用 `mvmedia.trim_shot(..., audio_segment=None)`
+  （保留内嵌音轨），合成用 `concat_shots(..., keep_audio=True)`。
 - 机检：`POST …/validate` 落阻断子集（`D_LINT_FIELDS` / `_TIMESTAMP` / `_DURATION` / `_ENGLISH` / `_LABEL` /
   `_ASPECT` / `_DENSITY` / `_WORDS` / `_DIALOGUE` / `_FREEZE` / `_ROOT` / `_SLOT`）；完整 H1–H42 由
   `forest-laoli-h3/scripts/h3_lint.py` 负责，P2 接入（设置里指定脚本路径，`run_capture --json`）。

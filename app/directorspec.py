@@ -8,13 +8,37 @@ profile, project render settings override the exposed knobs.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from .director import DirectorError
 from .minimal import build_minimal_spec
 from .models import engine_model_value, find_model
-from .mv import shot_frames
-from .spec import prepare_spec
+from .spec import frames_for_duration, prepare_spec
+
+
+def target_frames(duration_s: Any) -> int:
+    """Frames for the requested duration: round half up at 24 fps."""
+    try:
+        duration = float(duration_s)
+    except (TypeError, ValueError, OverflowError):
+        raise DirectorError("分镜时长不合法", "DIRECTOR_SHOT_DURATION_INVALID") from None
+    if not math.isfinite(duration) or duration <= 0:
+        raise DirectorError("分镜时长必须大于 0", "DIRECTOR_SHOT_DURATION_INVALID")
+    return max(1, int(math.floor(duration * 24.0 + 0.5)))
+
+
+def render_frames(duration_s: Any) -> int:
+    """Frames to ask the engine for: the target snapped up to H3's ``5 + 17k`` grid.
+
+    Director segments do not reuse MV's ``floor(duration) + 1`` padding or its
+    separate keep-frame rule.  The requested duration defines the frame count;
+    the grid is the only adjustment, and the final clip is trimmed back to
+    :func:`target_frames` so segment timing still matches the script.
+    """
+    target = target_frames(duration_s)
+    frames = frames_for_duration(target / 24.0, max_seconds=15.0)
+    return max(target, frames)
 
 
 def build_asset_spec(
@@ -124,7 +148,7 @@ def build_shot_spec(
     render = project.get("render") if isinstance(project.get("render"), dict) else {}
     g0 = project.get("g0") if isinstance(project.get("g0"), dict) else {}
     duration = float(shot.get("durationS") or 0)
-    generation, _keep = shot_frames(duration)
+    frames = render_frames(duration)
     spec = build_minimal_spec("ref2va-multi", catalog or {})
     model = spec.setdefault("model", {})
     checkpoint = str(render.get("checkpoint") or "").strip()
@@ -159,7 +183,7 @@ def build_shot_spec(
     output = spec.setdefault("output", {})
     output.pop("durationS", None)
     output.pop("size", None)
-    output["frames"] = generation
+    output["frames"] = frames
     output["aspect"] = str(g0.get("aspect") or "9:16")
     output["megapixels"] = float(render.get("megapixels") or 0.5)
     output["dir"] = out_dir

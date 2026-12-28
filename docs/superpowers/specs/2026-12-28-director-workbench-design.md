@@ -47,7 +47,7 @@
 | `<Picture N>` 是槽位序号，全片固定、每段全挂 | H3 / forest 铁律 | 每段 refs 列表相同，不按段裁剪 |
 | 正文英文、`<d>` 台词、无否定词/元描述 | H3 / forest | 编译强制 `output_language="en"` |
 | `MAX_SHOT_REFS = 16` | `command.py` | 9 张图在技术上限内 |
-| 帧数吸附 `5+17k`、保留帧 `ceil(duration*24)` | `mv.shot_frames` | 渲染沿用同一套算法 |
+| 帧数 `5+17k` 吸附 | H3 规格 | 渲染帧数 = 实际时长 × 24 向上吸到 `5+17k`（`directorspec.render_frames`）；保留帧 = `round(durationS*24)`（`target_frames`），不复用 `mv.shot_frames` 的 `floor+1` 秒与 `ceil` 保留逻辑 |
 | `ideogram`：0–3 图、PNG、英文、无 AI 优化 | `command.py` / `validate.py` | 资产图用纯文生图，不走 `optimize()` |
 | `upscale`：`:x2` 与模型匹配、图像源 `frames=1` | 规则 37 | 资产超分固定 RelayVSR x2 + x2 VAE |
 | 本地 LLM 与渲染互斥 | `_before_render` | 渲染开始前必须没有进行中的 LLM 阶段 |
@@ -67,7 +67,7 @@
 - 帧锚图（首/尾帧 / 构图锚）进 P1：资产 `role` 增加 `frame`，占 9 图预算优先级 ①（1–2 张），分镜段可用 `anchorIds` 指定挂哪几张锚图。
 - 分镜阶段：LLM 把剧本切成 4–15 s 的「分镜段」，每段有镜行、台词、声音三层、`subjectIds`；可逐段编辑。
 - 编译阶段：每段一次 LLM 调用产出 Ref2VA 六段式提示词，`prompt_h3.finalize` 归一化，机检给出阻断/告警；可手改并重检。
-- 渲染阶段：逐段 `ref2va-multi` 生成（固定 9 图槽、`audio=generate`、默认 **0.5 MP + SelfLift ×2**，参数可改、SelfLift 可禁用），截帧到保留帧数，合成带音轨的成片；支持单段重跑、停止、重置。
+- 渲染阶段：逐段 `ref2va-multi` 生成（固定 9 图槽、`audio=generate`、默认 **0.5 MP + SelfLift ×2**，参数可改、SelfLift 可禁用）；渲染帧数由**实际段时长** × 24 向上吸到 `5+17k`（不沿用 MV 的 `floor+1` 秒生成），截帧时保留 `round(durationS×24)` 帧（不复用 MV 的 `ceil` 保留逻辑），合成带音轨的成片；支持单段重跑、停止、重置。
 - 导出「投喂包」进 P1：`段NN_时长_标题.txt`（剥壳六段式）+ `图槽表.md` + `清单.json`（`images[]` 全片等长同序，UTF-8 无 BOM），落 `<output>/director/<id>/feed/`。
 - 阶段门：每个阶段可「确认」，下游只在上游确认后可跑；上游改动把下游标 `stale`，不静默重跑。
 - 复用现有提示词助手模型配置；不新增 API Key / 模型设置。
@@ -292,7 +292,7 @@
   2. 渲染设置覆写：`checkpoint`（来自 `project.render`）、`lora`、`quant.dit`、`sampling`（sampler/steps）、`latentUpscale`（selfLift 开关）。
   3. `refs = [{"kind": "image", "path": <槽位顺序的定版资产图>, "sizeExpr": "max"} for slot in 1..N]`——**全段相同**，`textOnly` 资产不占槽。`MAX_SHOT_REFS=16` ≥ 9。
   4. `audio = {"mode": "generate", "path": ""}`（默认；不注入歌曲音频）。`prompt = {"text": shot.prompt.text, "negative": "", "fileMode": True}`。
-  5. `output`：`frames = shot_frames(durationS)[0]`（生成帧数，吸到 `5+17k`）、`aspect = g0.aspect`、`megapixels = render.megapixels`、`dir = <output>/director/<id>/shots`、`name = "shot_{index:03d}"`、`metadata = "none"`；`shot_frames(durationS)[1]` 只作应用侧保留帧数（`shot.keepFrames`），不进 spec。
+  5. `output`：`frames = directorspec.render_frames(durationS)`（实际时长 × 24 向上吸到 `5+17k`）、`aspect = g0.aspect`、`megapixels = render.megapixels`、`dir = <output>/director/<id>/raw`、`name = "shot_{index:03d}"`、`metadata = "none"`；`directorspec.target_frames(durationS)` 只作应用侧保留帧数（`shot.keepFrames`，`round(durationS*24)`），不进 spec。
 - 提交：`runner.submit(prepared, title=f"导演 · {title} · 段{index}")`；后台线程 `POLL_INTERVAL_S=0.4` 轮询 `jobs.get()`，取消时 `runner.cancel(job_id)`（照抄 `MvService._wait_job`）。
 - 截帧：`mvmedia.trim_shot` 扩展 `audio_segment: str | Path | None = None`——为 `None` 时不加第二输入，改为 `-map 0:v:0 -map 0:a:0?`、`-frames:v <keep>`、`-t <duration>`，不再加 `-af apad`（H3 自带音轨随视频等长），仍保留 `-c:a aac -b:a 192k -ar 48000 -ac 2`；引擎产物没有音轨时 `-map 0:a:0?` 让输出退化为纯视频而不报错。MV 传 wav 时 argv 与旧行为完全一致（含 `-af apad`）。输出到 `<output>/director/<id>/shots/shot_001.mp4`。
 - 合成：`mvmedia.concat_shots` 扩展 `keep_audio: bool = False`——导演传 `True`，去掉 `-an` 并加 `-c:a aac -b:a 192k -ar 48000 -ac 2`；MV 默认 `False` 不变。成片 `<output>/director/<id>/final/<safeTitle>.mp4`。
@@ -462,7 +462,7 @@
 - `app/director_prompt.py`（新）：阶段系统提示与 JSON 契约、`build_stage_messages`、`parse_stage`、`normalize_outline/script/assets/shots`、`repair_instruction`、`format_compile_brief`、`asset_briefs_from_assets`、导演契约文本（从随包 `forest-laoli-h3` 或 `director.skillDir` 按阶段读参考文件、按 `charBudget` 截断）、`format_feed_package`（段 txt / 图槽表 / 清单.json 的内容生成）。
 - `app/director_lint.py`（新）：D10 的阻断子集（字段 / 时间戳 / 时长 / 语言 / 标签 / 画幅 / 密度 / 词数 / 台词 / 定格 / 词根 / 槽位）。
 - `app/directorservice.py`（新）：阶段门校验、资产出图（ideogram → upscale）后台线程、逐段渲染（提交 / 轮询 / 截帧 / 合成）、取消、`merge`、`reset_render`、`render_settings` 锁定、`export_feed`（写投喂包）、`skip_script_check`（链 2 留痕）、`_reconcile`（启动恢复）。
-- `app/directorspec.py`（新）：`build_asset_spec`（ideogram）、`build_asset_upscale_spec`（upscale）、`build_shot_spec`（ref2va-multi，仿 `mvspec`）；`shot_frames` 复用 `app.mv.shot_frames`。
+- `app/directorspec.py`（新）：`build_asset_spec`（ideogram）、`build_asset_upscale_spec`（upscale）、`build_shot_spec`（ref2va-multi，仿 `mvspec`）；帧数用自有的 `render_frames` / `target_frames`，不再复用 `app.mv.shot_frames`。
 - `app/prompts.py`：`generate_director_stage()`；`_chat` 加 `max_tokens`/`temperature`/`timeout` 覆盖参数；`_stage_local_tokens()`；`busy` 只读属性；`ACTIONS` 不变（导演不走 `optimize`）。
 - `app/prompt_h3.py`：`build_messages(..., extra_system: str = "")`；其余不动。
 - `app/mvmedia.py`：`trim_shot(..., audio_segment=None)`（保留内嵌音轨）；`concat_shots(..., keep_audio: bool = False)`；现有 MV 调用行为不变。
@@ -483,7 +483,7 @@
 - **阶段解析**：`outline/script/assets/shots` 的正常 JSON、围栏包裹、中文别名、缺字段 → `defects` 定位；`slot` 重复/越界；角色缺 `seed`；`textOnly` 降级；`role="frame"` 的 `anchor` 字段与 `anchorIds` 引用。
 - **分镜约束**：`durationS` 4–15；`cuts[].at` 递增且 < 时长；首镜 `at=0`；引用未定义 Subject；同段同性别多说话人 warn；`anchorIds` 只允许 `frame` 资产、最多 2 张。
 - **H3 编译**：`finalize` 的六段式与字段顺序；`labels` 按槽位 1..N；`asset_briefs` 来自 `definition` 且受 `sanitize_asset_briefs` 上限；`output_language` 恒为 `en`（即使设置为 `zh`）；`extra_system` 追加到 system 末尾且不破坏原有 system。
-- **spec**：`build_asset_spec` 的 ideogram 字段（0 refs、英文 prompt、aspect/megapixels、png、euler/12、quant int8、无 H3 flag）；`build_asset_upscale_spec`（source/model/vae/scale=2/无 H3 flag）；`build_shot_spec`（refs 全槽位顺序、`audio=generate`、frames=`shot_frames()[0]`、`output.dir/name`、`prompt.fileMode`）；`MAX_SHOT_REFS` 内。
+- **spec**：`build_asset_spec` 的 ideogram 字段（0 refs、英文 prompt、aspect/megapixels、png、euler/12、quant int8、无 H3 flag）；`build_asset_upscale_spec`（source/model/vae/scale=2/无 H3 flag）；`build_shot_spec`（refs 全槽位顺序、`audio=generate`、frames=`render_frames(durationS)`、`output.dir=raw/`、`output.name`、`prompt.fileMode`）；`MAX_SHOT_REFS` 内。
 - **投喂包**：三件套文件名与内容；段 txt 剥壳（无 `**`/围栏、字段间空行、标签原样）；`清单.json` 的 `images` 全片等长同序、第 N 个即 `Picture N`；`图槽表.md` 每槽用途；UTF-8 无 BOM；前置未满足时 400。
 - **剧本体检留痕**：链 2 `script/skip` 写 `scriptCheck.status="skipped"` + 时间；确认 `script` 后阶段轨迹含该记录；`assets/extract` 在 skipped 下可继续。
 - **媒体**：`trim_shot(audio_segment=None)` 的 argv（`-map 0:v:0 -map 0:a:0?`、无第二输入、`-frames:v`、`-t`、保留 aac 参数）；`trim_shot` 传 wav 时 argv 与旧行为一致；`concat_shots(keep_audio=True)` 不含 `-an` 且带 aac 参数；`keep_audio=False` 仍含 `-an`。

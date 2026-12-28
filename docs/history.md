@@ -119,6 +119,15 @@
 >
 > 未做：4 段全量渲染、链 1（一句话创意）真机全链（本次走链 2；链 1 的 outline 阶段仅在
 > 单元测试与本地 LLM 冒烟中覆盖）、`build.ps1` 打包与安装包。
+>
+> **分段帧数逻辑调整（2026-12-28，同版本）**：导演台不再复用 `mv.shot_frames`。渲染帧数改由
+> 实际时长直接计算：`directorspec.render_frames(durationS)` = `round(24 × durationS)` 向上吸到 H3
+> `5+17k` 网格；保留帧 `target_frames(durationS)` = `round(24 × durationS)`（**不用** MV 的
+> `floor(duration)+1` 秒生成与 `ceil` 保留逻辑）。效果示例：6 s 段渲染帧 175 → **158**（保留 144）、
+> 8 s 段 226 → **192**（保留 192）、7 s 段 192 → **175**（保留 168）；成片时长仍等于各段保留帧之和 / 24。
+> 上文真机验收记录的 175 / 226 帧为调整前数据。引擎原始产物仍写 `raw/`，截帧写 `shots/`。
+> 测试：`test_directorspec.py` 新增 `test_director_frames_follow_the_actual_duration`，
+> `test_directorservice.py` 断言 spec frames 与 `generationFrames` / `keepFrames`；全量 **1661 passed**。
 
 ## 0.20.0 图像 / 视频超分（2026-12-27）
 
