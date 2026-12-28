@@ -174,6 +174,49 @@ def test_cancel_stops_reading(tmp_path: Path) -> None:
     assert excinfo.value.code == "LLM_CANCELLED"
 
 
+def test_chat_retries_without_reasoning_effort_when_rejected(tmp_path: Path) -> None:
+    class SequenceClient(FakeClient):
+        def __init__(self, responses: list[FakeResponse]) -> None:
+            super().__init__(responses[0])
+            self.responses = list(responses)
+
+        def stream(self, method, url, json=None, headers=None):
+            self.requests.append({"method": method, "url": url, "json": json, "headers": headers})
+            return self.responses.pop(0)
+
+    settings = SettingsStore(tmp_path / "settings.json")
+    settings.update(
+        {
+            "promptAssistant": {
+                "cloud": {
+                    "baseUrl": "https://api.example.com/v1",
+                    "model": "example-model",
+                    "maxTokens": 1234,
+                }
+            }
+        }
+    )
+    secrets = SecretStore(tmp_path / "secrets.json")
+    secrets.set_llm_api_key("sk-test")
+    client = SequenceClient(
+        [
+            FakeResponse(400, {"error": "unknown field reasoning_effort"}),
+            FakeResponse(
+                200,
+                {
+                    "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 3, "completion_tokens": 2},
+                },
+            ),
+        ]
+    )
+    provider = CloudProvider(settings, secrets, client_factory=lambda: client)
+    result = provider.chat([{"role": "user", "content": "hi"}], reasoning_effort="high")
+    assert result.content == "ok"
+    assert client.requests[0]["json"]["reasoning_effort"] == "high"
+    assert "reasoning_effort" not in client.requests[1]["json"]
+
+
 def test_env_key_wins_over_file(tmp_path: Path, monkeypatch) -> None:
     secrets = SecretStore(tmp_path / "secrets.json")
     secrets.set_llm_api_key("file-key")

@@ -71,6 +71,28 @@ def test_director_patch_assets_only_marks_later_stages(api) -> None:
     assert stages["compile"] == "stale"
 
 
+def test_director_patch_thinking_persists_without_touching_stages(api) -> None:
+    client, ctx, _tmp = api
+    created = client.post(
+        "/api/director/projects",
+        json={"entry": "idea", "title": "凶宅", "idea": "一句话", "g0": {"aspect": "9:16", "styleBase": "BASE_ANIME"}},
+    )
+    project_id = created.json()["project"]["id"]
+    assert created.json()["project"]["llm"]["thinking"] == "off"
+    project = ctx.director.load(project_id)
+    project["stages"].update({"g0": "confirmed", "outline": "done"})
+    ctx.director.save(project)
+    response = client.patch(
+        f"/api/director/projects/{project_id}",
+        json={"llm": {"thinking": "high"}},
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()["project"]
+    assert payload["llm"]["thinking"] == "high"
+    assert payload["stages"]["outline"] == "done"
+    assert ctx.director.load(project_id)["llm"]["thinking"] == "high"
+
+
 def test_director_service_readiness_comes_from_the_model_catalog(api, monkeypatch) -> None:
     _client, ctx, _tmp = api
     monkeypatch.setattr(

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, CheckCircle2, FileDown, Play, RefreshCw, Square } from "lucide-react";
 import { api, ApiError } from "../lib/api";
-import type { DirectorAsset, DirectorOptions, DirectorProject, DirectorShot } from "../lib/types";
+import type { DirectorAsset, DirectorOptions, DirectorProject, DirectorShot, DirectorThinkingLevel } from "../lib/types";
 import { DIRECTOR_HASH } from "../lib/router";
 import {
   Badge,
@@ -97,7 +97,6 @@ export function DirectorPage({
 
   const [anchorName, setAnchorName] = useState("");
   const [anchorPrompt, setAnchorPrompt] = useState("");
-  const [outlineThinking, setOutlineThinking] = useState(false);
   const [edit, setEdit] = useState<Record<string, { seed: string; prompt: string }>>({});
 
   useEffect(() => {
@@ -149,13 +148,16 @@ export function DirectorPage({
 
   const stages = project.stages || {};
   const canStage = (name: StageKey) => stages[name] !== "running" && !running;
+  const thinkingLevel: DirectorThinkingLevel = project.llm?.thinking ?? "off";
+  const saveThinking = (value: DirectorThinkingLevel) =>
+    call(() => api.directorPatch(projectId, { llm: { thinking: value } }));
 
   const saveG0 = (patch: Record<string, unknown>) => call(() => api.directorPatch(projectId, patch));
   const confirm = (name: StageKey) => call(() => api.directorConfirm(projectId, name));
   const reopen = (name: StageKey) => call(() => api.directorReopen(projectId, name));
   const generateOutline = () => {
     useDirectorStream.getState().begin(projectId, "outline");
-    act.mutate(() => api.directorStage(projectId, "outline", { thinking: outlineThinking }), {
+    act.mutate(() => api.directorStage(projectId, "outline", { thinking: thinkingLevel }), {
       onSuccess: () => useDirectorStream.getState().finish(),
       onError: (error) => useDirectorStream.getState().finish(errorText(error)),
     });
@@ -172,9 +174,29 @@ export function DirectorPage({
           <Badge>{project.entry === "idea" ? "链 1 · 一句话创意" : "链 2 · 已有剧本"}</Badge>
           {running && <Spinner size={14} />}
         </div>
-        <p className="muted small">
-          当前阶段：{STAGE_LABELS[stage]} · 共 {STAGE_KEYS.length} 步
-        </p>
+        <div className="director-head-meta">
+          <p className="muted small">
+            当前阶段：{STAGE_LABELS[stage]} · 共 {STAGE_KEYS.length} 步
+          </p>
+          <label
+            className="director-thinking"
+            title="作用于导演台所有大模型阶段（大纲 / 剧本 / 资产抽取 / 分镜 / 编译）。本地模型按思维预算映射；云端按 reasoning_effort 映射，端点不支持该字段时会自动回退。"
+          >
+            <span>思考强度</span>
+            <Select
+              className="director-thinking-select"
+              aria-label="思考强度"
+              value={thinkingLevel}
+              disabled={running || act.isPending}
+              onChange={(event) => saveThinking(event.target.value as DirectorThinkingLevel)}
+            >
+              <option value="off">关闭思考</option>
+              <option value="low">低</option>
+              <option value="medium">中</option>
+              <option value="high">高</option>
+            </Select>
+          </label>
+        </div>
       </header>
 
       <nav aria-label="导演流程">
@@ -381,16 +403,6 @@ export function DirectorPage({
             ) : (
               <EmptyState title="还没有大纲" description="点击「生成大纲」调用现有提示词助手。" />
             )}
-            <div className="director-outline-option">
-              <Switch
-                checked={outlineThinking}
-                onCheckedChange={setOutlineThinking}
-                label="深入思考（先输出推理过程，耗时更长）"
-              />
-              <span className="muted small">
-                关闭时「思考过程」只显示阶段进度；开启后由模型流式输出推理，再给出结果。
-              </span>
-            </div>
             <div className="row gap-2">
               <Button
                 variant="primary"
@@ -434,7 +446,7 @@ export function DirectorPage({
                 variant="primary"
                 loading={act.isPending}
                 disabled={!canStage("script")}
-                onClick={() => call(() => api.directorStage(projectId, "script"))}
+                onClick={() => call(() => api.directorStage(projectId, "script", { thinking: thinkingLevel }))}
               >
                 {project.entry === "script" ? "剧本体检" : "生成剧本"}
               </Button>
@@ -542,7 +554,7 @@ export function DirectorPage({
                 variant="primary"
                 loading={act.isPending}
                 disabled={!canStage("assets")}
-                onClick={() => call(() => api.directorStage(projectId, "assets/extract"))}
+                onClick={() => call(() => api.directorStage(projectId, "assets/extract", { thinking: thinkingLevel }))}
               >
                 抽取资产
               </Button>
@@ -632,7 +644,7 @@ export function DirectorPage({
                 variant="primary"
                 loading={act.isPending}
                 disabled={!canStage("shots")}
-                onClick={() => call(() => api.directorStage(projectId, "shots/split"))}
+                onClick={() => call(() => api.directorStage(projectId, "shots/split", { thinking: thinkingLevel }))}
               >
                 切分镜
               </Button>
@@ -697,7 +709,7 @@ export function DirectorPage({
                           size="sm"
                           loading={act.isPending}
                           disabled={!canStage("compile")}
-                          onClick={() => call(() => api.directorCompile(projectId, shot.index))}
+                          onClick={() => call(() => api.directorCompile(projectId, shot.index, { thinking: thinkingLevel }))}
                         >
                           编译
                         </Button>

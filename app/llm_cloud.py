@@ -23,6 +23,14 @@ def normalize_endpoint(base_url: str) -> str:
     return url + "/v1/chat/completions"
 
 
+class _RetryWithoutReasoning(Exception):
+    """400/422 caused by the optional ``reasoning_effort`` field."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = detail
+
+
 class CloudProvider:
     name = "cloud"
 
@@ -75,6 +83,7 @@ class CloudProvider:
         cancel: Any | None = None,
         model: str | None = None,
         on_delta: Callable[[dict[str, str]], None] | None = None,
+        reasoning_effort: str | None = None,
     ) -> ChatResult:
         if not self.configured():
             raise LlmError(
@@ -101,6 +110,8 @@ class CloudProvider:
             ),
             "stream": streaming,
         }
+        if reasoning_effort:
+            payload["reasoning_effort"] = str(reasoning_effort)
         headers = {
             "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",
@@ -130,6 +141,8 @@ class CloudProvider:
                             f"云端服务错误（HTTP {response.status_code}）",
                             _body_excerpt(response),
                         )
+                    if reasoning_effort and response.status_code in (400, 422):
+                        raise _RetryWithoutReasoning(_body_excerpt(response))
                     if response.status_code != 200:
                         raise LlmError(
                             "LLM_BAD_RESPONSE",
@@ -143,6 +156,19 @@ class CloudProvider:
                             if cancel is not None and cancel.is_set():
                                 raise LlmError("LLM_CANCELLED", "已取消生成")
                             chunks.append(chunk)
+        except _RetryWithoutReasoning:
+            # Some OpenAI-compatible endpoints reject the optional field; keep
+            # the request working, just without an explicit thinking override.
+            return self.chat(
+                messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                timeout=timeout,
+                cancel=cancel,
+                model=model,
+                on_delta=on_delta,
+                reasoning_effort=None,
+            )
         except LlmError:
             raise
         except Exception as exc:  # noqa: BLE001 - httpx raises several classes

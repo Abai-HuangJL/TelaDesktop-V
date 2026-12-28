@@ -1997,6 +1997,8 @@ export interface DirectorRender {
   locked: boolean;
 }
 
+export type DirectorThinkingLevel = "off" | "low" | "medium" | "high";
+
 export interface DirectorProject {
   schema: number;
   id: string;
@@ -2011,6 +2013,7 @@ export interface DirectorProject {
   assets: { items: DirectorAsset[]; budget: number; warnings: string[] };
   shots: DirectorShot[];
   render: DirectorRender;
+  llm: { thinking: DirectorThinkingLevel };
   final: { status: string; path: string; concatPath: string; error?: string };
   feed: { status: string; dir: string; files: { name: string }[] };
   stages: Record<string, DirectorStageStatus>;

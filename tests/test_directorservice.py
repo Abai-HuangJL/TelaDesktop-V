@@ -312,11 +312,13 @@ def test_generate_stage_passes_the_stage_name_to_the_prompt_service(tmp_path: Pa
         g0={"aspect": "9:16", "styleBase": "BASE_ANIME"},
     )
     project["stages"]["g0"] = "confirmed"
+    project["llm"] = {"thinking": "high"}
     store.save(project)
     result = service.generate_stage(project["id"], "script", {})
     assert prompts.payloads[0]["stage"] == "script"
     assert prompts.payloads[0]["project"]["id"] == project["id"]
     assert prompts.payloads[0]["settings"]["refsPerStage"] == 2
+    assert prompts.payloads[0]["thinking"] == "high"
     assert result["stage"] == "script"
     assert result["project"]["scriptCheck"]["status"] == "done"
 

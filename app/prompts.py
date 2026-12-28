@@ -14,7 +14,7 @@ from . import assetvision, inpaint, media, paths, prompt_dub, prompt_facefix
 from .config import SettingsStore
 from .events import EventBus
 from .llm_cloud import CloudProvider
-from .llm_common import ChatResult, LlmError
+from .llm_common import ChatResult, LlmError, THINKING_BUDGET_TOKENS, normalize_thinking_level
 from .mv_prompt import (
     MvPromptError,
     MvStoryboardResult,
@@ -380,6 +380,7 @@ class PromptService:
         self._cancel = threading.Event()
         started = time.perf_counter()
         streaming = stage == "outline"
+        thinking_level = normalize_thinking_level(payload.get("thinking"))
         if streaming:
             self._director_stream(payload, stage, request_id, "start", started=started)
         try:
@@ -388,11 +389,24 @@ class PromptService:
             self._require_provider(config, provider, render_busy)
             if stage == "compile":
                 result = self._run_director_compile(
-                    request_id, payload, config, provider, started, settings_section or {}
+                    request_id,
+                    payload,
+                    config,
+                    provider,
+                    started,
+                    settings_section or {},
+                    thinking_level=thinking_level,
                 )
             else:
                 result = self._run_director_json(
-                    request_id, stage, payload, config, provider, started, settings_section or {}
+                    request_id,
+                    stage,
+                    payload,
+                    config,
+                    provider,
+                    started,
+                    settings_section or {},
+                    thinking_level=thinking_level,
                 )
             if streaming:
                 self._director_stream(
@@ -484,10 +498,11 @@ class PromptService:
         config: dict[str, Any],
         *,
         on_delta: Callable[[dict[str, str]], None] | None = None,
-        enable_thinking: bool | None = None,
+        thinking_level: str = "off",
     ) -> ChatResult:
         """One director stage call, reusing the configured provider."""
         cloud = config.get("cloud") or {}
+        level = normalize_thinking_level(thinking_level)
         if provider == "cloud":
             base = int(cloud.get("maxTokens") or 4096)
             return self._chat(
@@ -499,19 +514,26 @@ class PromptService:
                 temperature=0.5,
                 timeout=max(300.0, float(cloud.get("timeoutS") or 180)),
                 on_delta=on_delta,
+                reasoning_effort="none" if level == "off" else level,
             )
         if self.local is None:
             raise LlmError("LLM_NOT_INSTALLED", "未配置本地 llama.cpp")
+        max_tokens = self._stage_local_tokens(messages, config.get("local") or {})
+        # Keep at least half of the completion budget for the JSON answer.
+        budget = THINKING_BUDGET_TOKENS.get(level)
+        if budget is not None:
+            budget = min(budget, max(256, max_tokens // 2))
         return self._chat(
             provider,
             messages,
             config,
             0.0,
-            max_tokens=self._stage_local_tokens(messages, config.get("local") or {}),
+            max_tokens=max_tokens,
             temperature=0.4,
             timeout=600.0,
             on_delta=on_delta,
-            enable_thinking=enable_thinking,
+            enable_thinking=level != "off",
+            reasoning_budget=budget,
         )
 
     def _run_director_json(
@@ -523,6 +545,8 @@ class PromptService:
         provider: str,
         started: float,
         settings_section: dict[str, Any],
+        *,
+        thinking_level: str = "off",
     ) -> dict[str, Any]:
         from . import director_prompt
 
@@ -570,10 +594,7 @@ class PromptService:
                 messages,
                 config,
                 on_delta=on_delta,
-                # Only when the user opts into "deep thinking": local reasoning
-                # models can spend minutes and tens of thousands of tokens in
-                # chain-of-thought, which is not a safe default for outline.
-                enable_thinking=True if (streaming and bool(payload.get("thinking"))) else None,
+                thinking_level=thinking_level,
             )
             if streaming:
                 flush("reasoning")
@@ -628,6 +649,8 @@ class PromptService:
         provider: str,
         started: float,
         settings_section: dict[str, Any],
+        *,
+        thinking_level: str = "off",
     ) -> dict[str, Any]:
         from . import director_lint, director_prompt
         from .prompt_h3 import validate_prompt
@@ -641,7 +664,7 @@ class PromptService:
         best: tuple[dict[str, Any], ChatResult, list[Any]] | None = None
         for _attempt in range(3):
             self._phase(request_id, "generating", "编译 H3 提示词…", started)
-            result = self._director_stage_chat(provider, messages, config)
+            result = self._director_stage_chat(provider, messages, config, thinking_level=thinking_level)
             prompt = finalize(
                 result.content,
                 target="Ref2VA",
@@ -1487,6 +1510,8 @@ class PromptService:
         timeout: float | None = None,
         on_delta: Callable[[dict[str, str]], None] | None = None,
         enable_thinking: bool | None = None,
+        reasoning_effort: str | None = None,
+        reasoning_budget: int | None = None,
     ) -> ChatResult:
         cloud = config.get("cloud") or {}
         local = config.get("local") or {}
@@ -1498,6 +1523,7 @@ class PromptService:
                 timeout=cloud.get("timeoutS", 180) if timeout is None else timeout,
                 cancel=self._cancel,
                 on_delta=on_delta,
+                reasoning_effort=reasoning_effort,
             )
         if self.local is None:
             raise LlmError("LLM_NOT_INSTALLED", "未配置本地 llama.cpp")
@@ -1509,6 +1535,7 @@ class PromptService:
             cancel=self._cancel,
             on_delta=on_delta,
             enable_thinking=enable_thinking,
+            reasoning_budget=reasoning_budget,
         )
 
     def _local_max_tokens(

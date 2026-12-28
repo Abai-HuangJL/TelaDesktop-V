@@ -86,7 +86,7 @@ from .mv import MvError, MvStore
 from .mv_prompt import MvPromptError, lyrics_have_timeline, validate_shot_prompt
 from .mvservice import MvService
 from . import director_lint
-from .director import DirectorError, DirectorStore, normalize_assets, normalize_g0
+from .director import DirectorError, DirectorStore, normalize_assets, normalize_g0, normalize_llm
 from .directorservice import DirectorService
 from .modelfiles import (
     ModelFileError,
@@ -377,6 +377,7 @@ class DirectorPatchPayload(BaseModel):
     space: dict[str, Any] | None = None
     inputs: dict[str, Any] | None = None
     assets: dict[str, Any] | None = None
+    llm: dict[str, Any] | None = None
 
 
 class DirectorStagePayload(BaseModel):
@@ -3590,6 +3591,8 @@ def create_app(ctx: AppContext) -> FastAPI:
                     aspect=str((project.get("g0") or {}).get("aspect") or "9:16"),
                 )
                 mark("assets")
+            if "llm" in patch:
+                project["llm"] = normalize_llm(patch["llm"])
             if earliest:
                 stages = project.setdefault("stages", {})
                 start = order.index(earliest)

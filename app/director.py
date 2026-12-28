@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .paths import director_dir
+from .llm_common import normalize_thinking_level
 from .util import atomic_write_text, now_iso, read_json
 
 DIRECTOR_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
@@ -44,6 +45,7 @@ ASSET_STATUSES = {"pending", "rendering", "rendered", "failed", "text-only"}
 SHOT_STATUSES = {"pending", "queued", "rendering", "succeeded", "failed", "cancelled", "interrupted"}
 BUDGET_SLOTS = 9
 
+DEFAULT_LLM: dict[str, Any] = {"thinking": "off"}
 DEFAULT_RENDER: dict[str, Any] = {
     "checkpoint": "",
     "quantDit": "int8",
@@ -139,6 +141,13 @@ def normalize_g0(raw: Any, *, aspect: str = "") -> dict[str, Any]:
         raise DirectorError("剧本语言只能是 zh 或 en", "DIRECTOR_G0_INVALID")
     out["mode"] = "Ref2VA"
     out["assetMode"] = "M2"
+    return out
+
+
+def normalize_llm(raw: Any) -> dict[str, Any]:
+    out = dict(DEFAULT_LLM)
+    if isinstance(raw, dict):
+        out["thinking"] = normalize_thinking_level(raw.get("thinking"))
     return out
 
 
@@ -247,6 +256,7 @@ def empty_project(
         "assets": {"items": [], "budget": BUDGET_SLOTS, "warnings": []},
         "shots": [],
         "render": dict(DEFAULT_RENDER),
+        "llm": dict(DEFAULT_LLM),
         "final": {"status": "", "path": "", "concatPath": ""},
         "feed": {"status": "", "dir": "", "files": []},
         "stages": {stage: "idle" for stage in ("g0", "outline", "script", "assets", "shots", "compile", "render")},
@@ -324,6 +334,7 @@ class DirectorStore:
             raw = read_json(path, None)
         if not isinstance(raw, dict) or not isinstance(raw.get("g0"), dict):
             raise DirectorError(f"导演项目不存在或已损坏：{project_id}", "DIRECTOR_NOT_FOUND")
+        raw["llm"] = normalize_llm(raw.get("llm"))
         return raw
 
     def save(self, project: dict[str, Any]) -> dict[str, Any]:

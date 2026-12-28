@@ -378,6 +378,21 @@ def test_chat_retries_empty_thinking_answer(tmp_path: Path, monkeypatch) -> None
     assert bodies[1]["chat_template_kwargs"] == {"enable_thinking": False}
 
 
+def test_chat_sends_reasoning_budget_when_thinking_is_on(tmp_path: Path, monkeypatch) -> None:
+    bodies: list[dict] = []
+    fake = FakeClient([_chat_payload("ok", finish="stop", completion=8)], bodies)
+    monkeypatch.setattr(httpx, "Client", lambda **_kwargs: fake)
+    result = _local_server(tmp_path).chat(
+        [{"role": "user", "content": "make a prompt"}],
+        max_tokens=8192,
+        enable_thinking=True,
+        reasoning_budget=2048,
+    )
+    assert result.content == "ok"
+    assert bodies[0]["chat_template_kwargs"] == {"enable_thinking": True}
+    assert bodies[0]["reasoning_budget_tokens"] == 2048
+
+
 def test_chat_empty_error_reports_finish_reason_and_usage(
     tmp_path: Path, monkeypatch
 ) -> None:

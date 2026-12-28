@@ -322,6 +322,7 @@ class LlamaServer:
         cancel: Any | None = None,
         enable_thinking: bool | None = None,
         on_delta: Any | None = None,
+        reasoning_budget: int | None = None,
     ) -> ChatResult:
         self.ensure_ready(timeout)
         with self._lock:
@@ -343,6 +344,8 @@ class LlamaServer:
             "max_tokens": max_tokens,
             "stream": False,
         }
+        if reasoning_budget is not None:
+            body["reasoning_budget_tokens"] = max(0, int(reasoning_budget))
         start = time.perf_counter()
         detail = ""
         # A reasoning model can spend the whole output budget in

@@ -119,7 +119,8 @@
   - 内部仍是 MV 的「最多 3 次：解析 → 校验 → 追加修复指令」循环，**锁在整个循环期间持有**，避免修复轮次被别的请求插入。
   - `compile` 阶段的校验用 `prompt_h3.finalize` + `validate_prompt`（`target="Ref2VA"`、`labels=...`、`output_language="en"`）；其余阶段用 `app/director_prompt.py` 的解析/归一化（`defects` 列表，带 `code/field/message`）。
 - `_chat` 增加可选覆盖参数（`max_tokens=None, temperature=None, timeout=None`），默认行为不变；新增 `_stage_local_tokens`（本地：`ctx - prompt - 2048`，下限 1024，上限 `LOCAL_MAX_TOKENS`）。云端阶段上限沿用 MV：`min(32768, max(8192, cloud.maxTokens))`，温度 `0.5`，超时 `max(300, cloud.timeoutS)`。本地温度 `0.4`，超时 `600`。
-- 大纲支持**流式**：`LlmCloud.chat` / `LlamaServer.chat` 新增 `on_delta`，`llm_common.read_chat_stream` 解析 OpenAI 兼容 SSE（兼容非流式 JSON 回退）；`generate_director_stage` 在 outline 发 `director.stream`（`start/phase/reasoning/content/done/error`），阶段前端累积显示「思考过程」与「生成结果」。本地 provider 仅在请求体 `thinking: true` 时打开 `enable_thinking`（默认关闭，避免长推理拖慢大纲；实测开启后本地 9B 的推理可达数万字）。
+- 大纲支持**流式**：`LlmCloud.chat` / `LlamaServer.chat` 新增 `on_delta`，`llm_common.read_chat_stream` 解析 OpenAI 兼容 SSE（兼容非流式 JSON 回退）；`generate_director_stage` 在 outline 发 `director.stream`（`start/phase/reasoning/content/done/error`），阶段前端累积显示「思考过程」与「生成结果」。
+- 思考强度：项目级 `llm.thinking`（`off/low/medium/high`，默认 `off`）作用于全部导演 LLM 阶段；`llm_common.normalize_thinking_level` 统一输入。本地 provider：关闭 → `enable_thinking=false`；低/中/高 → `enable_thinking=true` + `reasoning_budget_tokens`（1024/4096/8192，且 ≤ 阶段 token 上限一半）。云端 provider：发 `reasoning_effort`（关闭为 `none`），400/422 自动去掉该字段重试。仅大纲流式展示推理；实测本地 9B 低档推理约 4,092 字符（23.9 s），无预算的高档可到数万字（约 128 s），因此默认关闭。
 - 阶段提示词与 JSON 契约集中在**新文件** `app/director_prompt.py`（不塞进 `prompts.py`）：`build_stage_messages` / `parse_stage` / `normalize_*` / `repair_instruction`；`build_compile_messages` 复用 `prompt_h3.build_messages`，并新增可选参数 `extra_system: str = ""` 把导演契约追加到 system 末尾（向后兼容）。
 - 编排与阶段门在 `app/directorservice.py`；它**不持有模型连接**，只调 `ctx.prompts.generate_director_stage(...)`、`ctx.runner`、`ctx.jobs`、`ffmpeg/ffprobe`。
 
@@ -137,6 +138,8 @@
 | `assetMode` | `M2` | `M2` | 工作台自动出图；单张失败可降级 `M1` 文字档 |
 | `seam` | `hard-cut` / `tail-anchor` / `empty-transition` | `hard-cut` | 段缝策略 |
 | `language` | `zh` / `en` | `zh` | 大纲/剧本正文语言；H3 正文恒为英文 |
+
+项目级思考强度存在 `llm: { thinking: "off" | "low" | "medium" | "high" }`（默认 `off`，与 `g0` 分开，改它不会 `stale` 内容），由项目页头部的下拉修改；旧项目加载时缺省补 `off`，旧的布尔 `thinking` 值映射为 `off` / `medium`。
 
 `space` 空间锚点（可手填，也可由大纲/剧本阶段提案后确认）：`furniture[]`（3–5 件固定物）、`positions[]`（谁站/坐哪）、`directions[]`（至少三个方位词，如「靠窗一侧 / 门口 / 桌后」）、`doors[]`（名称 + 初始开闭态）。`shots` 阶段开始前 `space` 为空则拒绝（`DIRECTOR_SPACE_REQUIRED`）——这是森林「未钉不许动手」的落地。
 
@@ -322,7 +325,7 @@
 | GET | `/api/director/projects/{id}` | 完整项目 |
 | PATCH | `/api/director/projects/{id}` | 改 `title` / `g0` / `space` / `inputs`（触发 `stale`） |
 | DELETE | `/api/director/projects/{id}` | 删项目与两棵树 |
-| POST | `/api/director/projects/{id}/outline` | 链 1 大纲（LLM，流式；`thinking: true` 时输出推理） |
+| POST | `/api/director/projects/{id}/outline` | 链 1 大纲（LLM，流式；可带 `thinking` 覆盖项目级设置） |
 | POST | `/api/director/projects/{id}/script` | 链 1 剧本 / 链 2 剧本体检（LLM，默认执行） |
 | POST | `/api/director/projects/{id}/assets/extract` | 三清单 → 资产清单（LLM） |
 | POST | `/api/director/projects/{id}/assets/generate` | 后台：逐张 ideogram + upscale |
@@ -350,7 +353,8 @@
   - 顶栏：项目名、入口标签、LLM 状态徽标（复用 `useLlmStatus`）、保存状态、取消按钮。
   - **创建页（2026-12-28 UI/UX 优化）**：入口切换改为 100% 宽度、两项等宽的分段选项卡（`role=tablist`）；「一句话创意」为多行 `textarea`（可写主角 / 处境 / 冲突 / 反转 / 钩子）；画幅 / 时长档 / 画风从创建表单移除，改由 `g0` 锁卡统一设置，创建页用信息条说明；「最近项目」整行可点击进入（标题、入口、资产数、段数、更新时间），删除按钮独立在行尾；行有 hover / focus-visible 状态。
   - **阶段导航（2026-12-28 UI/UX 优化）**：7 个阶段改为带序号 / 对勾的步骤轨道（`ol`，步骤间箭头连接），当前步高亮，已完成步序号打勾；状态改为高对比度药丸（底色 + 边框 + 圆点 + 文字），与阶段名分两行并保留 4px 间距，避免只有灰色小字。
-  - **大纲流式**：大纲阶段显示双栏流式面板（左「思考过程」= 推理增量或阶段进度，右「生成结果」= 大纲 JSON 增量），带耗时与状态；`thinking` 开关默认关闭，不阻塞其它阶段；失败时保留已收到的内容并可直接重试。`PromptEditor` 不在 P1 内复用（提示词按段纯文本框 + 编译按钮），P2 再接六段式着色。
+  - **大纲流式**：大纲阶段显示双栏流式面板（左「思考过程」= 推理增量或阶段进度，右「生成结果」= 大纲 JSON 增量），带耗时与状态；失败时保留已收到的内容并可直接重试（不阻塞其它阶段）。`PromptEditor` 不在 P1 内复用（提示词按段纯文本框 + 编译按钮），P2 再接六段式着色。
+- **思考强度**：项目页头部（阶段进度右侧）新增「思考强度」下拉（关闭思考 / 低 / 中 / 高），PATCH `llm.thinking` 持久化；切换时禁用当次运行中的请求，页面同时把当前值带入各阶段请求体作为即时覆盖。作用于导演台所有 LLM 阶段；云端端点不支持 `reasoning_effort` 时自动回退。
   - 底部操作条：`上一步 / 确认并继续 / 重新生成`，不可用时给原因。
 - `api.ts` 新增 `director*` 方法（options / projects / create / project / patch / delete / outline / script / scriptSkip / assetsExtract / assetsGenerate / assetRegenerate / shotsSplit / compile / patchShot / validate / confirm / reopen / renderSettings / render / stop / regenerate / merge / resetRender / exportFeed）。
 - `types.ts` 新增 `DirectorProject` / `DirectorAsset` / `DirectorShot` / `DirectorStageStatus` / `DirectorOptions` 等。

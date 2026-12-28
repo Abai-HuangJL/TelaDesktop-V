@@ -131,13 +131,13 @@
 > 测试：`test_directorspec.py` 的 `test_director_frames_follow_the_actual_duration`（6 / 6.5 / 7 / 8 s），
 > `test_directorservice.py` 断言 spec frames 与 `generationFrames` / `keepFrames` 同值；全量 **1661 passed**。
 >
-> **构建记录（2026-12-28，`0.21.0`，UI/流式改动后重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0`
+> **构建记录（2026-12-28，`0.21.0`，UI / 流式 / 思考强度改动后重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0`
 > 完整流水线通过（直接 `.\build.ps1` 被 PowerShell 执行策略 `AuthorizationManager check failed` 拦截；当前 shell
 > 没有 `pwsh`）。步骤：版本校验（app / web / 安装包一致）→ `build\version_info.txt` → 前端 → PyInstaller
 > （`dist\TelaDesktop` 47.7 MB）→ `--smoke-test`（HTTP 健康检查通过，pid 19128，引擎未激活 / installable，
 > RTX 5090 / 驱动 621.47）→ NSIS。产物：
-> `dist\TelaDesktop-Setup-0.21.0.exe` **24,417,027 B**，SHA256
-> `DF18DED96B452054C06DBE1D4C8E8048069428C1A4F6145A87957DFBA98E1985`，FileVersion/ProductVersion `0.21.0`；
+> `dist\TelaDesktop-Setup-0.21.0.exe` **24,418,587 B**，SHA256
+> `0C2D06E56BB46CD3C84A94AA1DBCC5914C2A7DC5794FF6BF53A02024C73390D6`，FileVersion/ProductVersion `0.21.0`；
 > 发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希；`dist\` 仅留安装包（免安装目录已按脚本移除）。
 > `build.ps1` / `installer\installer.nsi` 的 UTF-8 BOM 复核仍在（`EF BB BF`）。**未发布** GitHub Release。
 >
@@ -152,14 +152,19 @@
 > `LlmCloud.chat` / `LlamaServer.chat` 增加 `on_delta`（local 走 `_post_chat_stream`，保留空内容时
 > 关思考重试）；`prompt_h3` / 导演阶段复用它。`PromptService.generate_director_stage` 为 outline 发
 > `director.stream`（`start/phase/reasoning/content/done/error`），`director.state` 保持；前端新增
-> `stores/director.ts` + `useEvents.ts` 订阅，流状态跨阶段切换保留。`POST …/outline` 支持
-> `{thinking: true}`：本地 provider 仅此时打开 `chat_template_kwargs.enable_thinking`。
-> 实测（本地 Qwen3.5-9B，thinking 关）：首个 content 增量 10.6 s，done 14.8 s，4.2 s 内收到 17 个
-> content 分片、共 916 字符；thinking 开：总耗时约 128 s、推理 67,780 字符，因此默认关闭。
+> `stores/director.ts` + `useEvents.ts` 订阅，流状态跨阶段切换保留。`POST …/outline` 的 `thinking`
+> 扩展为项目级 `llm.thinking: off|low|medium|high`（默认 `off`，PATCH 持久化；全部 LLM 阶段生效，
+> 各阶段 body 可带同名覆盖）。本地：`off` → `enable_thinking=false`；低/中/高 → `enable_thinking=true`
+> + `reasoning_budget_tokens` 1024/4096/8192（且不超过阶段 token 上限一半）；云端：
+> `reasoning_effort`（`off` → `none`），端点 400/422 时自动去掉该字段重试一次。项目页头部的
+> 「思考强度」下拉修改它，不触发阶段 `stale`。
+> 实测（本地 Qwen3.5-9B）：关闭时首个 content 增量 10.6 s、done 14.8 s、916 字符；低档（预算 1024）
+> 23.9 s、推理 4,092 字符；无预算高档约 128 s、推理 67,780 字符，因此默认关闭。
 > 用无头 Chrome + CDP 对创建页、阶段页与生成中状态截图复核（`.tmp/director-home.png` /
 > `director-project.png` / `director-stream.png`，不入库）。测试新增 `tests/test_llm_stream.py`
-> （SSE 解析 / 非流式回退 / 大纲流事件顺序），全量 **1663 passed**；`pnpm build` 通过
-> （1810 modules，`index-9oY3gMN0.js` 1,035.35 kB / `index-CUeeERSB.css` 146.83 kB）。
+> （SSE 解析 / 非流式回退 / 大纲流事件顺序 / 思考强度归一化）与本地思维预算、云端
+> `reasoning_effort` 回退、项目级 `llm` 持久化测试，全量 **1667 passed**；`pnpm build` 通过
+> （1810 modules，`index-OQIgAFQN.js` 1,035.89 kB / `index-Cw_WIjys.css` 147.08 kB）。
 
 ## 0.20.0 图像 / 视频超分（2026-12-27）
 

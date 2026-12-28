@@ -17,6 +17,41 @@ class LlmError(Exception):
         self.detail = detail
 
 
+THINKING_LEVELS = ("off", "low", "medium", "high")
+# Per-request ``reasoning_budget_tokens`` understood by llama-server.  These
+# stay well below the stage token cap so the answer itself still fits.
+THINKING_BUDGET_TOKENS = {"low": 1024, "medium": 4096, "high": 8192}
+
+
+def normalize_thinking_level(value: Any) -> str:
+    """Map UI / legacy values to ``off | low | medium | high``.
+
+    The previous director switch was a boolean (``True`` meant "deep think"),
+    so it maps to ``medium``; unknown or missing values default to ``off``.
+    """
+    if isinstance(value, bool):
+        return "medium" if value else "off"
+    text = str(value or "").strip().lower()
+    aliases = {
+        "off": "off",
+        "none": "off",
+        "false": "off",
+        "0": "off",
+        "关闭": "off",
+        "low": "low",
+        "light": "low",
+        "低": "low",
+        "medium": "medium",
+        "middle": "medium",
+        "med": "medium",
+        "中": "medium",
+        "high": "high",
+        "deep": "high",
+        "高": "high",
+    }
+    return aliases.get(text, "off")
+
+
 def read_chat_stream(
     lines: Iterable[str],
     *,

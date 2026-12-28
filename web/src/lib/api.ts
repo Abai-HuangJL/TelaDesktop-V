@@ -373,10 +373,10 @@ export const api = {
       `/api/director/projects/${encodeURIComponent(id)}/${stage}`,
       { method: "POST", body: JSON.stringify(body) },
     ),
-  directorCompile: (id: string, index: number) =>
+  directorCompile: (id: string, index: number, body: Record<string, unknown> = {}) =>
     request<{ project: DirectorProject; stage: string }>(
       `/api/director/projects/${encodeURIComponent(id)}/shots/${index}/compile`,
-      { method: "POST", body: "{}" },
+      { method: "POST", body: JSON.stringify(body) },
     ),
   directorScriptSkip: (id: string) =>
     request<{ project: DirectorProject }>(

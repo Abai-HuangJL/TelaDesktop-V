@@ -6,7 +6,7 @@ from typing import Any
 
 from app.config import SettingsStore
 from app.events import EventBus
-from app.llm_common import ChatResult, read_chat_stream
+from app.llm_common import ChatResult, normalize_thinking_level, read_chat_stream
 from app.prompts import PromptService
 
 
@@ -41,6 +41,18 @@ def _outline() -> str:
         },
         ensure_ascii=False,
     )
+
+
+def test_thinking_level_normalization() -> None:
+    assert normalize_thinking_level("off") == "off"
+    assert normalize_thinking_level("none") == "off"
+    assert normalize_thinking_level(False) == "off"
+    assert normalize_thinking_level(None) == "off"
+    assert normalize_thinking_level(True) == "medium"
+    assert normalize_thinking_level("low") == "low"
+    assert normalize_thinking_level("中") == "medium"
+    assert normalize_thinking_level("high") == "high"
+    assert normalize_thinking_level("unknown") == "off"
 
 
 def test_read_chat_stream_assembles_reasoning_content_and_fallback() -> None:
@@ -79,9 +91,10 @@ def test_outline_streams_phase_reasoning_content_and_done(tmp_path: Path) -> Non
     cloud = StreamingCloud(_outline(), reasoning="先定钩子，再排集。")
     service = PromptService(settings, _Secrets(), bus, cloud=cloud, local=None, cache_dir=tmp_path / "cache")
     result = service.generate_director_stage(
-        {"stage": "outline", "project": {"id": "dr-1", "title": "凶宅", "g0": {"aspect": "9:16"}}}
+        {"stage": "outline", "thinking": "high", "project": {"id": "dr-1", "title": "凶宅", "g0": {"aspect": "9:16"}}}
     )
     assert result["data"]["logline"] == "一句话"
+    assert cloud.calls[0]["reasoning_effort"] == "high"
     events = [event.data for event in bus.history() if event.type == "director.stream"]
     kinds = [event["kind"] for event in events]
     assert kinds[:2] == ["start", "phase"]

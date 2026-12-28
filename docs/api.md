@@ -1029,11 +1029,11 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
 | GET | `/api/director/options` | 画幅 / 分辨率 / 实际尺寸（`width/height` 与 SelfLift ×2 的 `width2x/height2x`）、`ideogram: {ready,name,reason}`、`upscale: {ready,model,vae,reason}`、`selfLift` 默认值 |
 | GET | `/api/director/projects` | `{ projects }`：最近项目摘要（标题 / 入口 / 资产数 / 段数 / 更新时间） |
 | POST | `/api/director/projects` | `{ entry, title, idea?, script?, g0 }`：创建项目；`entry` 为 `idea` 或 `script` |
-| GET | `/api/director/projects/{id}` | `{ project }`：g0、space、outline、script、scriptCheck、assets、shots、render、final、feed、stages |
-| PATCH | `/api/director/projects/{id}` | 改 `title` / `g0` / `space` / `inputs` / `assets`；改动把已完成的阶段标 `stale` |
+| GET | `/api/director/projects/{id}` | `{ project }`：g0、space、inputs、outline、script、scriptCheck、assets、shots、render、final、feed、stages、llm |
+| PATCH | `/api/director/projects/{id}` | 改 `title` / `g0` / `space` / `inputs` / `assets` / `llm`；除 `llm` 外，改动把已完成的阶段标 `stale`；`llm` 为 `{ thinking: "off"|"low"|"medium"|"high" }` |
 | DELETE | `/api/director/projects/{id}` | 删除项目目录与输出树 |
 | POST | `/api/director/projects/{id}/script/skip` | 链 2 跳过剧本体检：`scriptCheck = {status:"skipped", at, by}`，`script` 阶段记 `done` |
-| POST | `/api/director/projects/{id}/outline` | 链 1 大纲（LLM，流式；body 可带 `{"thinking": true}` 启用模型推理输出） |
+| POST | `/api/director/projects/{id}/outline` | 链 1 大纲（LLM，流式）；body 可带 `thinking` 覆盖项目级设置（默认读 `project.llm.thinking`） |
 | POST | `/api/director/projects/{id}/script` | 链 1 剧本 / 链 2 剧本体检（LLM） |
 | POST | `/api/director/projects/{id}/assets/extract` | 三清单 → 资产清单（LLM） |
 | POST | `/api/director/projects/{id}/assets/generate` | 后台：逐张 ideogram → upscale；缺权重 `DIRECTOR_IDEOGRAM_UNAVAILABLE` / `DIRECTOR_UPSCALER_MISSING` |
@@ -1077,10 +1077,14 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
 - SSE：`director.state`，载荷 `{projectId, stage, status, message, jobId, shotIndex, progress}`。
 - SSE：`director.stream`，仅大纲阶段（`stage="outline"`）。载荷
   `{projectId, stage, requestId, kind, text?, message?, detail?, meta?, elapsedMs?}`：
-  `start` / `phase`（阶段进度）/ `reasoning`（模型推理增量，`thinking: true` 或云端推理模型）/
-  `content`（大纲 JSON 增量）/ `done` / `error`；前端累积显示「思考过程」与「生成结果」。
-  本地 provider 仅在 `thinking: true` 时打开 `chat_template_kwargs.enable_thinking`（默认关闭，
-  避免长推理拖慢大纲）；云端 provider 忽略该开关，模型自带推理时会流式输出。
+  `start` / `phase`（阶段进度）/ `reasoning`（模型推理增量）/ `content`（大纲 JSON 增量）/
+  `done` / `error`；前端累积显示「思考过程」与「生成结果」。
+- 思考强度：项目级 `llm.thinking`（`off | low | medium | high`，默认 `off`，PATCH 改）作用于导演台
+  全部 LLM 阶段（大纲 / 剧本 / 资产抽取 / 分镜 / 编译）；各阶段请求体也接受同名 `thinking` 覆盖。
+  本地 provider：`off` → `chat_template_kwargs.enable_thinking=false`；`low/medium/high` →
+  `enable_thinking=true` + `reasoning_budget_tokens`（1024 / 4096 / 8192，且不超过阶段 token 上限的一半）。
+  云端 provider：发送 `reasoning_effort`（`off` → `none`，其余同名）；端点返回 400/422 时自动去掉该字段
+  重试一次。仅大纲阶段把以上设置以 SSE 流式展示；其它阶段同样生效但非流式返回。
 - 错误码：`DIRECTOR_*` 默认 400；`DIRECTOR_BUSY` / `DIRECTOR_LLM_BUSY` / `DIRECTOR_RENDER_LOCKED` /
   `DIRECTOR_CANCELLED` → 409；`DIRECTOR_NOT_FOUND` / `DIRECTOR_SHOT_NOT_FOUND` / `DIRECTOR_ASSET_NOT_FOUND` → 404；
   `DIRECTOR_FFMPEG_FAILED` / `DIRECTOR_FFMPEG_TIMEOUT` → 502。

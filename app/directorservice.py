@@ -184,6 +184,7 @@ class DirectorService:
         body["stage"] = stage
         body["project"] = project
         body["settings"] = settings_section
+        body.setdefault("thinking", str((project.get("llm") or {}).get("thinking") or "off"))
         if stage == "compile":
             shot_index = int(body.get("shotIndex") or 0)
             shot = next(
