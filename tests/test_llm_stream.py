@@ -4,9 +4,11 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from app.config import SettingsStore
 from app.events import EventBus
-from app.llm_common import ChatResult, normalize_thinking_level, read_chat_stream
+from app.llm_common import ChatResult, LlmError, normalize_thinking_level, read_chat_stream
 from app.prompts import PromptService
 
 
@@ -151,6 +153,40 @@ def test_script_streams_phase_content_and_done(tmp_path: Path) -> None:
     assert events[-1]["message"] == "剧本生成完成"
     content = "".join(event.get("text", "") for event in events if event["kind"] == "content")
     assert "episodes" in content
+
+
+def test_script_rejects_segments_without_episodes(tmp_path: Path) -> None:
+    settings = SettingsStore(tmp_path / "config" / "settings.json")
+    settings.update(
+        {
+            "promptAssistant": {
+                "provider": "cloud",
+                "cloud": {"baseUrl": "https://example/v1", "model": "m", "maxTokens": 4096, "timeoutS": 180},
+            }
+        }
+    )
+    bus = EventBus()
+    incomplete = json.dumps(
+        {
+            "episodes": [],
+            "segments": [
+                {"index": 1, "episode": 1, "scene": 1, "function": "hook", "durationS": 15, "hook": "x"}
+            ],
+        }
+    )
+    cloud = StreamingCloud(incomplete)
+    service = PromptService(settings, _Secrets(), bus, cloud=cloud, local=None, cache_dir=tmp_path / "cache")
+    with pytest.raises(LlmError) as caught:
+        service.generate_director_stage(
+            {
+                "stage": "script",
+                "project": {"id": "dr-3", "title": "House", "entry": "idea", "g0": {"aspect": "9:16"}},
+            }
+        )
+    assert caught.value.code == "DIRECTOR_STAGE_FAILED"
+    assert len(cloud.calls) == 3
+    events = [event.data for event in bus.history() if event.type == "director.stream"]
+    assert events[-1]["kind"] == "error"
 
 
 class _Secrets:

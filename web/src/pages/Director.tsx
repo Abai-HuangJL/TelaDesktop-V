@@ -20,6 +20,7 @@ import {
 } from "../components/ui";
 import { useDirectorStream } from "../stores/director";
 import { OutlineView } from "../components/director/OutlineView";
+import { ScriptView } from "../components/director/ScriptView";
 import { toast } from "../stores/toasts";
 
 const STAGE_KEYS = ["g0", "outline", "script", "assets", "shots", "compile", "render"] as const;
@@ -623,7 +624,7 @@ export function DirectorPage({
               </InlineAlert>
             )}
             {project.script ? (
-              <pre className="cmd-block">{JSON.stringify(project.script, null, 2)}</pre>
+              <ScriptView script={project.script} />
             ) : (
               <EmptyState title="还没有剧本" description="点击「生成剧本 / 体检」。" />
             )}

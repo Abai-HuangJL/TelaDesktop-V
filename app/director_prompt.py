@@ -79,9 +79,10 @@ def _system(stage: str, payload: dict[str, Any]) -> str:
             "Produce a logline, an episode card and a space-anchor proposal."
         ),
         "script": (
-            "You are the screenwriter. Produce scenes with playable dialogue and "
-            "segment cut points. If the project has an existing script, audit it "
-            "instead of rewriting the events."
+            "You are the screenwriter. Produce episodes with scenes containing playable dialogue "
+            "(not just segment cut points) AND the segment cut points. Both episodes and segments "
+            "are required; every segment must reference an existing episode/scene. If the project "
+            "has an existing script, audit it instead of rewriting the events."
         ),
         "assets": (
             "You are the asset supervisor. Extract three lists (characters, scenes, "
@@ -148,8 +149,11 @@ def _user_for_stage(stage: str, payload: dict[str, Any]) -> str:
             lines.append("source_script:\n" + str(inputs["script"])[:20000])
             lines.append("audit_fields: check{ok,issues[{code,message,scene}]}")
         lines.append(
-            "Script fields: episodes[{index,scenes[{index,slug,conflict,text}]}], "
-            "segments[{index,episode,scene,function,durationS,hook}]."
+            "Script fields (both arrays required): "
+            "episodes[{index,scenes[{index,slug,conflict,text}]}], "
+            "segments[{index,episode,scene,function,durationS,hook}]. "
+            "At least one episode with at least one scene and one 4-15s segment; "
+            "every segment's episode/scene must reference an existing scene."
         )
     elif stage == "assets":
         lines.append("script: " + json.dumps(project.get("script"), ensure_ascii=False)[:20000])
@@ -297,6 +301,50 @@ def _normalize_script(raw: Any, project: dict[str, Any]) -> tuple[dict[str, Any]
                 "hook": str(item.get("hook") or ""),
             }
         )
+    if not episodes:
+        defects.append({"code": "DIRECTOR_SCRIPT_EPISODES_EMPTY", "message": "剧本没有分集场次", "field": "episodes"})
+    scene_indexes: set[tuple[int, int]] = set()
+    for episode in episodes:
+        if not episode["scenes"]:
+            defects.append(
+                {
+                    "code": "DIRECTOR_SCRIPT_EPISODE_SCENES_EMPTY",
+                    "message": f"第 {episode['index']} 集没有场次",
+                    "field": "episodes",
+                }
+            )
+        for scene in episode["scenes"]:
+            scene_indexes.add((episode["index"], scene["index"]))
+            if not scene["text"].strip():
+                defects.append(
+                    {
+                        "code": "DIRECTOR_SCRIPT_SCENE_TEXT_EMPTY",
+                        "message": f"第 {episode['index']} 集第 {scene['index']} 场缺少剧本正文",
+                        "field": "episodes",
+                    }
+                )
+    if not segments:
+        defects.append({"code": "DIRECTOR_SCRIPT_SEGMENTS_EMPTY", "message": "剧本没有可拍摄的分镜段", "field": "segments"})
+    for segment in segments:
+        if not 4 <= segment["durationS"] <= 15:
+            defects.append(
+                {
+                    "code": "DIRECTOR_SCRIPT_SEGMENT_DURATION",
+                    "message": f"分镜段 {segment['index']} 时长需在 4–15 秒之间",
+                    "field": "segments",
+                }
+            )
+        if (segment["episode"], segment["scene"]) not in scene_indexes:
+            defects.append(
+                {
+                    "code": "DIRECTOR_SCRIPT_SEGMENT_SCENE_MISSING",
+                    "message": (
+                        f"分镜段 {segment['index']} 引用了不存在的场次 "
+                        f"{segment['episode']}-{segment['scene']}"
+                    ),
+                    "field": "segments",
+                }
+            )
     if not episodes and not segments:
         defects.append({"code": "DIRECTOR_SCRIPT_EMPTY", "message": "剧本没有有效场次", "field": "episodes"})
     check = data.get("check")

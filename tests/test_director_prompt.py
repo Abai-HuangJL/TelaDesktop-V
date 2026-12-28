@@ -47,6 +47,48 @@ def test_parse_stage_rejects_non_json_and_accepts_fenced_json() -> None:
     assert defects == []
 
 
+def test_parse_script_requires_episodes_scenes_and_referenced_segments() -> None:
+    good = {
+        "episodes": [
+            {
+                "index": 1,
+                "scenes": [
+                    {"index": 1, "slug": "door", "conflict": "fear", "text": "A: Look."},
+                ],
+            }
+        ],
+        "segments": [
+            {"index": 1, "episode": 1, "scene": 1, "function": "hook", "durationS": 15, "hook": "the door"},
+        ],
+    }
+    data, defects, _warnings = director_prompt.parse_stage(
+        "script", json.dumps(good), {"project": _project()}
+    )
+    assert defects == []
+    assert data["episodes"][0]["scenes"][0]["text"] == "A: Look."
+    assert data["segments"][0]["durationS"] == 15.0
+
+    # The screenshot's shape: segment cut points without any episode/scene body
+    # must be rejected and sent back to the model for repair.
+    _, missing_defects, _warnings = director_prompt.parse_stage(
+        "script",
+        json.dumps({"episodes": [], "segments": good["segments"]}, ensure_ascii=False),
+        {"project": _project()},
+    )
+    codes = {item["code"] for item in missing_defects}
+    assert "DIRECTOR_SCRIPT_EPISODES_EMPTY" in codes
+    assert "DIRECTOR_SCRIPT_SEGMENT_SCENE_MISSING" in codes
+
+    bad_duration = {
+        **good,
+        "segments": [{**good["segments"][0], "durationS": 30}],
+    }
+    _, duration_defects, _warnings = director_prompt.parse_stage(
+        "script", json.dumps(bad_duration), {"project": _project()}
+    )
+    assert any(item["code"] == "DIRECTOR_SCRIPT_SEGMENT_DURATION" for item in duration_defects)
+
+
 def test_parse_assets_normalizes_slots_and_requires_character_seed() -> None:
     content = json.dumps(
         {

@@ -1090,6 +1090,9 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
   `enable_thinking` / `chat_template_kwargs.enable_thinking`（禁用或启用）；端点返回 400/422 时
   先去掉模板开关、再去掉 `reasoning_effort` 重试。大纲与剧本阶段把以上设置以 SSE 流式展示；
   其它阶段同样生效但非流式返回。`POST …/llm/cancel` 可中断当前 LLM 阶段。
+- 剧本结构校验：`script` 阶段必须同时返回非空 `episodes[].scenes[].text` 与
+  `segments[]`（每段 4–15 s，且 `episode`/`scene` 指向已存在的场次）；缺失或引用错误会进入最多
+  3 次修复，仍不合格时返回 `DIRECTOR_STAGE_FAILED`，不会把只有分镜段、没有场次的残缺结果落盘。
   只有没有活动 LLM 请求（例如资产图生成线程不在调用模型）时 `{cancelled:false}`。
 - 错误码：`DIRECTOR_*` 默认 400；`DIRECTOR_BUSY` / `DIRECTOR_LLM_BUSY` / `DIRECTOR_RENDER_LOCKED` /
   `DIRECTOR_CANCELLED` → 409；`DIRECTOR_NOT_FOUND` / `DIRECTOR_SHOT_NOT_FOUND` / `DIRECTOR_ASSET_NOT_FOUND` → 404；

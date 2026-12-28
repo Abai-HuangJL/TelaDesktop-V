@@ -356,12 +356,13 @@
   - **大纲 / 剧本流式**：大纲与剧本阶段共用一个双栏流式面板（左「思考过程」= 推理增量或阶段进度，右「生成结果」= 阶段 JSON 增量），带耗时与状态；失败时保留已收到的内容并可直接重试（不阻塞其它阶段）。思考强度为 `off` 时左栏标题改为「阶段进度」且不显示推理；若端点仍返回推理则折叠并给出提示。`PromptEditor` 不在 P1 内复用（提示词按段纯文本框 + 编译按钮），P2 再接六段式着色。
 - **模型服务条（2026-12-29）**：项目页头部下方显示当前请求实际使用的模型服务（`useLlmStatus`）：本地 llama.cpp / 云端 OpenAI 兼容 / 未启用、模型名、运行状态（未启动 / 启动中 / 运行中 / 启动失败 / 切换模型需重启 / 已配置 / 缺少 API Key）与本地端口或云端主机；「更换模型」跳转设置 → 提示词助手。
 - **大纲卡片（2026-12-29）**：大纲阶段不再原样输出 JSON；`components/director/OutlineView.tsx` 把 `logline` 渲染为一句话故事，`episodes[]` 渲染为分集卡片（集数 / 本集功能 / 开场 3 秒 / 钩子 / 付费卡点 / 结尾悬念 / 本集梗概），`spaceProposal` 渲染为空间锚点建议（固定物 / 人物站位 / 方位 / 门与开合状态）。
+- **剧本卡片与校验（2026-12-29）**：`components/director/ScriptView.tsx` 把 `episodes[].scenes[]` 渲染为分集剧本卡片（场号 / 标题 / 冲突 / 保留换行的正文），`segments[]` 渲染为分镜段卡片（集场 / 功能 / 时长 / 钩子），体检问题列表展示；`episodes` 与 `segments` 为空时显示对应缺失提示。解析阶段要求两者非空、场次正文非空、段时长 4–15 s 且引用已存在场次；不合格最多修复 3 次，仍不合格返回 `DIRECTOR_STAGE_FAILED`，不落盘残缺剧本。其余阶段（资产表 / 分镜 / 提示词）检查后均已用表格或卡片，无原始 JSON `<pre>`。
 - **思考强度与终止**：项目页头部（阶段进度右侧）新增「思考强度」下拉（关闭思考 / 低 / 中 / 高），PATCH `llm.thinking` 持久化；切换时禁用当次运行中的请求，页面同时把当前值带入各阶段请求体作为即时覆盖。作用于导演台所有 LLM 阶段；云端端点不支持思考字段时逐级回退。大纲/剧本/分镜/提示词编译运行中页头出现「终止生成」，调用 `POST …/llm/cancel`；取消后阶段恢复此前状态而非失败。
   - 底部操作条：`上一步 / 确认并继续 / 重新生成`，不可用时给原因。
 - `api.ts` 新增 `director*` 方法（options / projects / create / project / patch / delete / outline / script / scriptSkip / assetsExtract / assetsGenerate / assetRegenerate / shotsSplit / compile / patchShot / validate / confirm / reopen / renderSettings / render / stop / regenerate / merge / resetRender / exportFeed）。
 - `types.ts` 新增 `DirectorProject` / `DirectorAsset` / `DirectorShot` / `DirectorStageStatus` / `DirectorOptions` 等。
 - 空态与错误：未启用提示词助手时整页提示去设置；缺 Ideogram / RelayVSR 时资产阶段显示依赖检查与「去资产页 / 下载中心」；LLM 忙/本地模型被渲染占用时按钮禁用并说明。
-- 样式：`web/src/styles.css` 末尾新增导演台专用样式（`.director-steps` / `.director-step*`、`.director-tabs` / `.director-tab`、`.director-projects` / `.director-project-*`、`.director-stream*`、`.director-model-bar*` / `.outline-view` / `.outline-episode*` / `.outline-space*`、`.director-head-icon`），其余复用现有 `.row/.gap-2/.wb-card/.cmd-block/.field/.muted/.small/.spacer`。
+- 样式：`web/src/styles.css` 末尾新增导演台专用样式（`.director-steps` / `.director-step*`、`.director-tabs` / `.director-tab`、`.director-projects` / `.director-project-*`、`.director-stream*`、`.director-model-bar*` / `.outline-view` / `.outline-episode*` / `.outline-space*` / `.script-view` / `.script-episode*` / `.script-scene*` / `.script-segment*`、`.director-head-icon`），其余复用现有 `.row/.gap-2/.wb-card/.cmd-block/.field/.muted/.small/.spacer`。
 - 投喂包导出：成片或编译确认后，渲染面板「导出投喂包」按钮调用 `POST …/export/feed`，展示生成的三个文件（可打开所在目录 / 复制路径）。
 
 ### D15：技能分发与许可

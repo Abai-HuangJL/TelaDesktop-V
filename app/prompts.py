@@ -636,6 +636,15 @@ class PromptService:
                 "; ".join(d["message"] for d in defects),
             )
         data, defects, warnings, result = best
+        if stage == "script" and defects:
+            # A script with only cut points (no episodes/scenes) cannot drive
+            # the downstream asset and shot stages; fail loudly instead of
+            # persisting an incomplete structure.
+            raise LlmError(
+                "DIRECTOR_STAGE_FAILED",
+                "剧本生成结果不完整",
+                "; ".join(str(item.get("message") or item.get("code") or "") for item in defects),
+            )
         meta = result.as_meta()
         meta["elapsedMs"] = int((time.perf_counter() - started) * 1000)
         meta["stage"] = stage
