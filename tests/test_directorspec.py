@@ -44,6 +44,35 @@ def test_build_asset_spec_is_pure_text_to_image() -> None:
     assert spec["quant"] == {"dit": "int8", "text": "int8"}
 
 
+def test_build_asset_spec_uses_the_ideogram_checkpoint_from_the_catalog() -> None:
+    asset = _project()["assets"]["items"][0]
+    catalog = {
+        "roles": {
+            "diffusion": [
+                {"name": "h3.safetensors", "modelFamily": "h3", "engineLoadable": True},
+                {
+                    "name": "ideogram_4.6_bf16.safetensors",
+                    "modelFamily": "ideogram4",
+                    "engineLoadable": True,
+                    "isPrimary": False,
+                    "path": "E:/models/ideogram_4.6_bf16.safetensors",
+                },
+            ],
+            "text_encoder": [
+                {
+                    "name": "qwen3vl_8b_bf16.safetensors",
+                    "isPrimary": False,
+                    "path": "E:/models/text_encoders/qwen/qwen3vl_8b_bf16.safetensors",
+                },
+                {"name": "clip_l.safetensors", "isPrimary": True, "path": "F:/models/text_encoders/clip_l.safetensors"},
+            ],
+        }
+    }
+    spec, _issues = build_asset_spec(_project(), asset, raw_dir="D:/raw/assets", catalog=catalog)
+    assert spec["model"]["checkpoint"] == "E:/models/ideogram_4.6_bf16.safetensors"
+    assert spec["model"]["textEncoder"] == "E:/models/text_encoders/qwen/qwen3vl_8b_bf16.safetensors"
+
+
 def test_build_asset_upscale_spec_points_at_previous_output() -> None:
     spec, _issues = build_asset_upscale_spec(
         "D:/raw/assets/01_character.png",

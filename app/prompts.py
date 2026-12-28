@@ -507,15 +507,16 @@ class PromptService:
         started: float,
         settings_section: dict[str, Any],
     ) -> dict[str, Any]:
-        from . import director_prompt
+        from . import director_lint, director_prompt
         from .prompt_h3 import validate_prompt
 
         plan = director_prompt.compile_plan(payload, settings_section)
         messages = plan["messages"]
         labels = plan["labels"]
+        label_strings = [str(item.get("label") or "") if isinstance(item, dict) else str(item) for item in labels]
         seconds = float(plan["seconds"])
         shots = int(plan["shots"])
-        best: tuple[dict[str, Any], ChatResult] | None = None
+        best: tuple[dict[str, Any], ChatResult, list[Any]] | None = None
         for _attempt in range(3):
             self._phase(request_id, "generating", "编译 H3 提示词…", started)
             result = self._director_stage_chat(provider, messages, config)
@@ -528,17 +529,22 @@ class PromptService:
                 output_language="en",
             )
             defects = list(prompt.get("defects") or [])
-            if best is None or len(defects) < len(best[0].get("defects") or []):
-                best = (prompt, result)
-            if not defects:
+            lint = director_lint.lint_prompt(prompt.get("text") or "", seconds, label_strings)
+            # The blocking lint subset runs here too, so an over-long shot or a
+            # missing freeze line is repaired by the model instead of failing
+            # only at the compile confirmation gate.
+            retry_defects = defects + [f"{item.get('code')}: {item.get('message')}" for item in lint["fails"]]
+            if best is None or len(retry_defects) < len(best[2]):
+                best = (prompt, result, retry_defects)
+            if not retry_defects:
                 break
             messages = [
                 *messages,
                 {"role": "assistant", "content": result.content},
-                {"role": "user", "content": director_prompt.repair_instruction(defects)},
+                {"role": "user", "content": director_prompt.repair_instruction(retry_defects, json_only=False)},
             ]
         assert best is not None
-        prompt, result = best
+        prompt, result, _retry_defects = best
         _missing, warnings = validate_prompt(
             prompt.get("text") or "",
             target="Ref2VA",

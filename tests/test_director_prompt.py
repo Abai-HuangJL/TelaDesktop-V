@@ -69,6 +69,40 @@ def test_parse_assets_normalizes_slots_and_requires_character_seed() -> None:
     assert any(item["code"] == "DIRECTOR_ASSET_SEED_REQUIRED" for item in bad_defects)
 
 
+def test_parse_assets_accepts_role_buckets_and_reports_empty() -> None:
+    content = json.dumps(
+        {
+            "characters": [{"name": "顾深", "seed": 1, "prompt": "p", "definition": "d"}],
+            "scenes": [{"name": "书房", "prompt": "p", "definition": "d"}],
+        },
+        ensure_ascii=False,
+    )
+    data, defects, _warnings = director_prompt.parse_stage("assets", content, {"project": _project()})
+    assert defects == []
+    assert [(item["role"], item["slot"]) for item in data["items"]] == [("character", 1), ("scene", 2)]
+
+    empty, empty_defects, _w = director_prompt.parse_stage("assets", "{}", {"project": _project()})
+    assert empty["items"] == []
+    assert any(item["code"] == "DIRECTOR_ASSETS_EMPTY" for item in empty_defects)
+
+    bare, bare_defects, _w = director_prompt.parse_stage(
+        "assets",
+        json.dumps([{"role": "prop", "name": "冥币", "prompt": "p", "definition": "d"}]),
+        {"project": _project()},
+    )
+    assert bare_defects == []
+    assert [item["name"] for item in bare["items"]] == ["冥币"]
+
+
+def test_repair_instruction_accepts_string_defects_for_compile() -> None:
+    text = director_prompt.repair_instruction(["缺少 summary"], json_only=False)
+    assert "- 缺少 summary" in text
+    assert "prompt text only" in text
+    as_json = director_prompt.repair_instruction([{"code": "X", "message": "bad field"}])
+    assert "- bad field" in as_json
+    assert "JSON only" in as_json
+
+
 def test_parse_shots_validates_duration_cuts_and_subject_ids() -> None:
     good = json.dumps(
         {

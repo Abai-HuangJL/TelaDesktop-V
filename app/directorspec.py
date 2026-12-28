@@ -22,6 +22,7 @@ def build_asset_spec(
     asset: dict[str, Any],
     *,
     raw_dir: str,
+    catalog: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Ideogram text-to-image spec for one asset (no reference pictures)."""
     prompt = str(asset.get("prompt") or "").strip()
@@ -37,8 +38,39 @@ def build_asset_spec(
         "seed": int(asset.get("seed") or -1) if asset.get("seed") not in (None, "") else -1,
         "format": "png",
     }
+    # The ideogram mode has no implicit checkpoint: without one the engine would
+    # fall back to its default H3 model. Pick the Ideogram 4.6 entry from the
+    # scanned catalog, exactly like the workbench's model card does.
+    checkpoint = ""
+    text_encoder = ""
+    if catalog:
+        roles = (catalog or {}).get("roles") or {}
+        diffusion = roles.get("diffusion") or []
+        entry = next(
+            (
+                item
+                for item in diffusion
+                if isinstance(item, dict)
+                and item.get("modelFamily") == "ideogram4"
+                and item.get("engineLoadable") is not False
+            ),
+            None,
+        )
+        if entry is not None:
+            checkpoint = engine_model_value(entry)
+        # Ideogram 4.6 needs the Qwen3-VL-8B text encoder; the engine only looks
+        # in the main root's text_encoders top level, so pass the catalog's
+        # absolute path explicitly when the file lives in a ComfyUI subdir.
+        encoders = [
+            item
+            for item in (roles.get("text_encoder") or [])
+            if isinstance(item, dict) and "qwen3vl_8b" in str(item.get("name") or "").lower()
+        ]
+        if encoders:
+            text_encoder = engine_model_value(encoders[0])
     spec = {
         "mode": "ideogram",
+        "model": {"checkpoint": checkpoint, "textEncoder": text_encoder},
         "refs": [],
         "prompt": {"text": prompt, "negative": "", "fileMode": True},
         "sampling": {"sampler": "euler", "steps": 12, "cfg": 1.0},

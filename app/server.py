@@ -1148,6 +1148,8 @@ class AppContext:
             ffmpeg_provider=lambda: _ffmpeg_for_thumbs(self),
             ffprobe_provider=lambda: _ffprobe_for_ctx(self),
             catalog_provider=lambda: self.models.scan(),
+            ideogram_ready=self._director_ideogram_ready,
+            upscaler_provider=self._director_upscaler,
             prompts=self.prompts,
             bus=bus,
         )
@@ -1356,6 +1358,34 @@ class AppContext:
         if spec is None:
             spec = {"mode": DEFAULT_MODE}
         return missing_for_spec(spec, manifest, self.settings.models_dir())
+
+    def _director_ideogram_ready(self) -> bool:
+        roles = (self.models.scan() or {}).get("roles") or {}
+        return any(
+            isinstance(entry, dict) and entry.get("modelFamily") == "ideogram4"
+            for entry in (roles.get("diffusion") or [])
+        )
+
+    def _director_upscaler(self) -> tuple[str, str]:
+        roles = (self.models.scan() or {}).get("roles") or {}
+        upscale = [
+            entry
+            for entry in (roles.get("upscale") or [])
+            if isinstance(entry, dict)
+            and "relayvsr" in str(entry.get("name") or "").lower()
+            and "x2" in str(entry.get("name") or "").lower()
+        ]
+        vaes = [
+            entry
+            for entry in (roles.get("vae") or [])
+            if isinstance(entry, dict)
+            and "relayvsr" in str(entry.get("name") or "").lower()
+            and "x2" in str(entry.get("name") or "").lower()
+        ]
+        return (
+            str((upscale[0] if upscale else {}).get("path") or ""),
+            str((vaes[0] if vaes else {}).get("path") or ""),
+        )
 
     def serve_options(self) -> dict[str, Any]:
         """Everything the service console needs to render its start form.
@@ -3528,12 +3558,19 @@ def create_app(ctx: AppContext) -> FastAPI:
         patch = payload.model_dump(exclude_none=True)
 
         def mutate(project: dict[str, Any]) -> dict[str, Any]:
-            changed: list[str] = []
+            order = ("g0", "outline", "script", "assets", "shots", "compile", "render")
+            earliest: str = ""
+
+            def mark(stage: str) -> None:
+                nonlocal earliest
+                if not earliest or order.index(stage) < order.index(earliest):
+                    earliest = stage
+
             if "title" in patch:
                 project["title"] = str(patch["title"])
             if "g0" in patch:
                 project["g0"] = normalize_g0(patch["g0"], aspect=str(project["g0"].get("aspect") or ""))
-                changed.append("g0")
+                mark("g0")
             if "space" in patch:
                 space = patch["space"] if isinstance(patch["space"], dict) else {}
                 project["space"] = {
@@ -3542,21 +3579,26 @@ def create_app(ctx: AppContext) -> FastAPI:
                     "directions": [str(x) for x in (space.get("directions") or [])],
                     "doors": [d for d in (space.get("doors") or []) if isinstance(d, dict)],
                 }
-                changed.append("space")
+                mark("shots")
             if "inputs" in patch:
                 project["inputs"] = {**project.get("inputs", {}), **(patch.get("inputs") or {})}
-                changed.append("inputs")
+                mark("outline")
             if "assets" in patch:
                 assets = patch["assets"] if isinstance(patch["assets"], dict) else {}
                 project["assets"] = normalize_assets(
                     assets.get("items") or [],
                     aspect=str((project.get("g0") or {}).get("aspect") or "9:16"),
                 )
-                changed.append("assets")
-            if changed:
-                for stage in ("outline", "script", "assets", "shots", "compile", "render"):
-                    if project.get("stages", {}).get(stage) in {"done", "confirmed"}:
-                        project["stages"][stage] = "stale"
+                mark("assets")
+            if earliest:
+                stages = project.setdefault("stages", {})
+                start = order.index(earliest)
+                for stage in order[start:]:
+                    if stage == earliest:
+                        if stages.get(stage) in {"done", "confirmed"}:
+                            stages[stage] = "ready"
+                    elif stages.get(stage) in {"done", "confirmed"}:
+                        stages[stage] = "stale"
             return project
 
         return {"project": await run_in_threadpool(lambda: ctx.director.update(project_id, mutate))}

@@ -60,6 +60,26 @@ def test_lint_unknown_picture_is_blocker() -> None:
     assert any(issue["code"] == "D_LINT_LABEL" for issue in result["fails"])
 
 
+def test_lint_blocks_non_mmss_timestamps() -> None:
+    text = _prompt("[Shot 1] At 0.00s, a man sits at a desk. He is still.")
+    result = lint_prompt(text, 8.0, ["<Picture 1>"])
+    assert any(item["code"] == "D_LINT_TIMESTAMP" for item in result["fails"])
+
+
+def test_lint_accepts_inline_section_headers_and_lead_in_text() -> None:
+    text = (
+        "subject_definitions: <Subject 1> is the man in Picture 1: short black hair.\n"
+        "summary: reference generation — He sits.\n"
+        "retention_analysis: <Subject 1> (image): fully_preserved.\n"
+        "detailed_description: The target video opens quiet and still.\n"
+        "[Shot 1] A man sits at a desk and holds still.\n"
+        "overall_soundscape: A clock ticks.\n"
+        "non_diegetic_music: N/A"
+    )
+    result = lint_project({**_project(), "shots": [{**_project()["shots"][0], "prompt": {"text": text}}]})
+    assert result["fails"] == []
+
+
 def test_lint_freeze_warning_and_aspect() -> None:
     text = _prompt("[Shot 1] A man sits at a desk and leaves.")
     result = lint_project({**_project(), "shots": [{**_project()["shots"][0], "prompt": {"text": text}}]})

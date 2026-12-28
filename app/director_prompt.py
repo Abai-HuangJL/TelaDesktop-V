@@ -154,7 +154,8 @@ def _user_for_stage(stage: str, payload: dict[str, Any]) -> str:
     elif stage == "assets":
         lines.append("script: " + json.dumps(project.get("script"), ensure_ascii=False)[:20000])
         lines.append(
-            "Asset JSON: items[{role,name,seed,aspect,megapixels,prompt,definition,usage,anchor}]. "
+            "Asset JSON: {\"items\": [{role,name,seed,aspect,megapixels,prompt,definition,usage,anchor}]}. "
+            "Use ONE items array only; do not return separate characters/scenes/props arrays. "
             "role in character/scene/prop/frame; at most 9 image slots by priority: frame anchors 1-2, "
             "lead character 3-view, core scene, other characters, props as one board. Overflow entries "
             "must use slot null and textOnly true (no prompt needed). character requires seed; "
@@ -313,10 +314,26 @@ def _normalize_script(raw: Any, project: dict[str, Any]) -> tuple[dict[str, Any]
 
 
 def _normalize_assets_stage(raw: Any, project: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    data = raw if isinstance(raw, dict) else {}
+    if isinstance(raw, list):
+        # A bare JSON array is the same asset list without the wrapper object.
+        data: dict[str, Any] = {"items": raw}
+    else:
+        data = raw if isinstance(raw, dict) else {}
     items = data.get("items") if isinstance(data.get("items"), list) else []
+    if not items:
+        # Models sometimes split the asset list by role instead of using the
+        # single ``items`` array; accept that shape by merging the buckets.
+        for key, role in (("characters", "character"), ("scenes", "scene"), ("props", "prop"), ("frames", "frame")):
+            bucket = data.get(key)
+            if not isinstance(bucket, list):
+                continue
+            for entry in bucket:
+                if isinstance(entry, dict):
+                    items.append({**entry, "role": str(entry.get("role") or role)})
     aspect = str((project.get("g0") or {}).get("aspect") or "9:16")
     defects: list[dict[str, Any]] = []
+    if not items:
+        defects.append({"code": "DIRECTOR_ASSETS_EMPTY", "message": "模型没有给出任何资产", "field": "items"})
     for position, item in enumerate(items, start=1):
         if not isinstance(item, dict):
             defects.append({"code": "DIRECTOR_ASSET_INVALID", "message": f"第 {position} 个资产不是对象", "field": "items"})
@@ -340,7 +357,10 @@ def _normalize_assets_stage(raw: Any, project: dict[str, Any]) -> tuple[dict[str
 
 
 def _normalize_shots_stage(raw: Any, project: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
-    data = raw if isinstance(raw, dict) else {}
+    if isinstance(raw, list):
+        data: dict[str, Any] = {"shots": raw}
+    else:
+        data = raw if isinstance(raw, dict) else {}
     source = data.get("shots") if isinstance(data.get("shots"), list) else []
     items = [i for i in ((project.get("assets") or {}).get("items") or []) if isinstance(i, dict)]
     asset_ids = {str(item.get("id")) for item in items}
@@ -441,15 +461,19 @@ def _normalize_shot(
     }
 
 
-def repair_instruction(defects: list[dict[str, Any]]) -> str:
+def repair_instruction(defects: list[Any], *, json_only: bool = True) -> str:
     lines = ["Your previous answer had these defects:"]
-    lines.extend(f"- {item.get('message') or item.get('code')}" for item in defects)
-    lines.extend(
-        [
-            "",
-            "Return the complete corrected JSON only. Keep the same keys and structure; do not add commentary or markdown fences.",
-        ]
+    for item in defects:
+        if isinstance(item, dict):
+            lines.append(f"- {item.get('message') or item.get('code')}")
+        else:
+            lines.append(f"- {item}")
+    tail = (
+        "Return the complete corrected JSON only. Keep the same keys and structure; do not add commentary or markdown fences."
+        if json_only
+        else "Rewrite the COMPLETE prompt, keep the same content, fix only these defects, and return prompt text only with the exact English field headers."
     )
+    lines.extend(["", tail])
     return "\n".join(lines)
 
 

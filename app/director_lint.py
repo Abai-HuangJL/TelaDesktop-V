@@ -22,6 +22,7 @@ _FIELDS = (
 )
 _SHOT_RE = re.compile(r"\[Shot\s*(\d+)\]")
 _TS_RE = re.compile(r"At\s+(\d{1,2}):(\d{2})\.(\d{3}),")
+_TS_SEC_RE = re.compile(r"At\s+\d+(?:\.\d+)?s,")
 _PICTURE_RE = re.compile(r"<Picture\s+(\d+)>")
 _SUBJECT_RE = re.compile(r"<Subject\s+(\d+)>")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
@@ -63,11 +64,19 @@ def _sections(text: str) -> dict[str, str]:
     buffer: list[str] = []
     for line in str(text or "").splitlines():
         stripped = line.strip()
-        if stripped.endswith(":") and stripped[:-1] in _FIELDS:
+        head = ""
+        rest = ""
+        for field in _FIELDS:
+            prefix = f"{field}:"
+            if stripped.startswith(prefix):
+                head = field
+                rest = stripped[len(prefix) :].strip()
+                break
+        if head:
             if current:
                 found[current] = "\n".join(buffer).strip()
-            current = stripped[:-1]
-            buffer = []
+            current = head
+            buffer = [rest] if rest else []
         elif current:
             buffer.append(line)
     if current:
@@ -99,10 +108,13 @@ def lint_prompt(text: str, duration_s: float, labels: list[str] | None = None) -
         seconds = [int(m.group(1)) * 60 + int(m.group(2)) + int(m.group(3)) / 1000.0 for m in timestamps]
         if seconds != sorted(seconds) or any(value > duration_s for value in seconds):
             issues.append(_issue("block", "D_LINT_TIMESTAMP", "镜头时间戳必须递增且不超过段时长"))
+    if _TS_SEC_RE.search(body):
+        issues.append(_issue("block", "D_LINT_TIMESTAMP", "时间戳应写成 At MM:SS.mmm,"))
     first_marker = _SHOT_RE.search(body)
-    if first_marker is not None and first_marker.start() > 0:
-        if body[: first_marker.start()].strip():
-            issues.append(_issue("block", "D_LINT_TIMESTAMP", "首镜不应带时间戳或前置文字"))
+    if first_marker is not None:
+        head = body[first_marker.end() : first_marker.end() + 40]
+        if re.match(r"\s*At\s+\d{1,2}:\d{2}\.\d{3},", head):
+            issues.append(_issue("block", "D_LINT_TIMESTAMP", "首镜不应带时间戳"))
     if not 4.0 <= float(duration_s or 0) <= 15.0:
         issues.append(_issue("block", "D_LINT_DURATION", f"段时长 {duration_s}s 不在 4–15 s"))
     cjk = len(_CJK_RE.findall(body))
@@ -128,11 +140,20 @@ def lint_prompt(text: str, duration_s: float, labels: list[str] | None = None) -
         issues.append(_issue("block", "D_LINT_DIALOGUE", "台词缺少 <d>[Language] … </d> 标签"))
     if not any(word in body.lower() for word in _FREEZE_WORDS):
         issues.append(_issue("warn", "D_LINT_FREEZE", "末镜缺少维持/定格句"))
-    words = _words(body)
-    if words > 100:
-        issues.append(_issue("block", "D_LINT_WORDS", f"正文过长（{words} 词 > 100）"))
-    elif words > 70:
-        issues.append(_issue("warn", "D_LINT_WORDS", f"正文偏长（{words} 词 > 70）"))
+    markers = [match.start() for match in _SHOT_RE.finditer(body)]
+    if markers:
+        chunks = [
+            body[markers[index] : (markers[index + 1] if index + 1 < len(markers) else len(body))]
+            for index in range(len(markers))
+        ]
+    else:
+        chunks = [body]
+    word_counts = [_words(chunk) for chunk in chunks]
+    longest = max(word_counts) if word_counts else 0
+    if longest > 100:
+        issues.append(_issue("block", "D_LINT_WORDS", f"单镜正文过长（{longest} 词 > 100）"))
+    elif longest > 70:
+        issues.append(_issue("warn", "D_LINT_WORDS", f"单镜正文偏长（{longest} 词 > 70）"))
     lowered = body.lower()
     for root in _NEGATIVE_ROOTS:
         if root in lowered:

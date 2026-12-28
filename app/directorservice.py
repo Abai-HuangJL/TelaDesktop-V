@@ -182,6 +182,7 @@ class DirectorService:
         except Exception:  # noqa: BLE001
             settings_section = {}
         body = dict(payload or {})
+        body["stage"] = stage
         body["project"] = project
         body["settings"] = settings_section
         if stage == "compile":
@@ -206,12 +207,16 @@ class DirectorService:
                 project["outline"] = result["data"]
             elif stage == "script":
                 data = result["data"]
-                if project.get("entry") == "script" and data.get("check") is not None:
+                if project.get("entry") == "script":
+                    # Chain 2 always records a completed check, even when the
+                    # model omitted the optional ``check`` block: the stage ran,
+                    # it just found nothing to report.
+                    check = data.get("check") or {}
                     project["scriptCheck"] = {
                         "status": "done",
                         "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
                         "by": "llm",
-                        "issues": data["check"].get("issues") or [],
+                        "issues": check.get("issues") or [],
                     }
                     project["script"] = {"episodes": data.get("episodes") or [], "segments": data.get("segments") or []}
                 else:
@@ -268,9 +273,16 @@ class DirectorService:
                 raise DirectorError("已有导演任务在进行", "DIRECTOR_BUSY")
             project = self.store.load(project_id)
             items = [i for i in (project.get("assets") or {}).get("items") or [] if isinstance(i, dict)]
-            pending = [i for i in items if i.get("slot") and i.get("status") != "rendered"]
+            changed = False
+            for item in items:
+                if item.get("slot") and str(item.get("status") or "") == "rendering":
+                    item["status"] = "pending"
+                    changed = True
+            pending = [i for i in items if i.get("slot") and i.get("status") == "pending"]
             if not pending:
                 raise DirectorError("没有待生成的资产图", "DIRECTOR_ASSETS_NOTHING")
+            if changed:
+                self.store.save(project)
             if not self._ideogram_ready():
                 raise DirectorError("未找到 Ideogram 4.6 权重", "DIRECTOR_IDEOGRAM_UNAVAILABLE")
             model, vae = self._upscaler_provider()
@@ -280,6 +292,8 @@ class DirectorService:
                 self.store.output_media_dir(project_id, "assets")
             except OSError as exc:
                 raise DirectorError("无法创建输出目录", "DIRECTOR_OUTPUT_UNWRITABLE", str(exc)) from exc
+            project.setdefault("stages", {})["assets"] = "running"
+            self.store.save(project)
             self._active_id = project_id
             self._stage = "assets"
             self._cancel.clear()
@@ -302,7 +316,7 @@ class DirectorService:
                 project = self.store.load(project_id)
                 items = [i for i in (project.get("assets") or {}).get("items") or [] if isinstance(i, dict)]
                 pending = sorted(
-                    [i for i in items if i.get("slot") and i.get("status") != "rendered"],
+                    [i for i in items if i.get("slot") and i.get("status") == "pending"],
                     key=lambda i: int(i.get("slot") or 0),
                 )
                 if not pending:
@@ -314,15 +328,19 @@ class DirectorService:
                 if status == "failed":
                     error = detail
             project = self.store.load(project_id)
+            failed = any(
+                isinstance(item, dict) and str(item.get("status") or "") == "failed"
+                for item in (project.get("assets") or {}).get("items") or []
+            )
             if self._cancel.is_set():
                 # Cancelled assets stay usable: completed images are kept and the
                 # stage returns to done so the user can resume generation.
                 project.setdefault("stages", {})["assets"] = "done"
                 self.store.save(project)
                 return
-            project.setdefault("stages", {})["assets"] = "done"
+            project.setdefault("stages", {})["assets"] = "failed" if failed else "done"
             self.store.save(project)
-            self._emit(project_id, "assets", "done", message=error or "完成")
+            self._emit(project_id, "assets", project["stages"]["assets"], message=error or "完成")
         except Exception as exc:  # noqa: BLE001 - never leave the stage running
             log.exception("director asset run crashed")
             self._fail_stage(project_id, "assets", str(exc))
@@ -351,7 +369,9 @@ class DirectorService:
         self._emit(project_id, "assets", "running", message=f"生成 {name}", progress=slot)
         model, vae = self._upscaler_provider()
         try:
-            spec, _issues = directorspec.build_asset_spec(project, asset, raw_dir=str(raw_dir))
+            spec, _issues = directorspec.build_asset_spec(
+                project, asset, raw_dir=str(raw_dir), catalog=self._catalog_provider()
+            )
             job = self.runner.submit(spec, title=f"导演 · {project.get('title') or ''} · 资产 {name}")
             job_id = str(job.get("id") or "")
             if not job_id:
@@ -514,6 +534,7 @@ class DirectorService:
                 raise DirectorError(f"资产图缺失：{item.get('name')}", "DIRECTOR_ASSET_IMAGE_MISSING")
             refs.append({"path": path, "name": str(item.get("name") or "")})
         out_dir = self.store.output_media_dir(project_id, "shots")
+        raw_dir = self.store.output_media_dir(project_id, "raw")
         shot["status"] = "queued"
         shot["error"] = ""
         shot["attempts"] = int(shot.get("attempts") or 0) + 1
@@ -523,7 +544,7 @@ class DirectorService:
         self._patch_shot(project_id, index, shot)
         self._emit(project_id, "render", "running", message=f"渲染段 {index}", shot_index=index)
         prepared, _issues = directorspec.build_shot_spec(
-            project, shot, refs=refs, out_dir=str(out_dir), catalog=self._catalog_provider()
+            project, shot, refs=refs, out_dir=str(raw_dir), catalog=self._catalog_provider()
         )
         job = self.runner.submit(prepared, title=f"导演 · {project.get('title') or ''} · 段{index}")
         job_id = str(job.get("id") or "")
@@ -554,7 +575,15 @@ class DirectorService:
             self._patch_shot(project_id, index, shot)
             return "failed", shot["error"]
         video_path = out_dir / f"shot_{index:03d}.mp4"
-        mvmedia.trim_shot(self._ffmpeg(), raw_path, None, video_path, keep_frames=keep)
+        try:
+            mvmedia.trim_shot(self._ffmpeg(), raw_path, None, video_path, keep_frames=keep)
+        except Exception as exc:  # ffmpeg failure must mark this shot, not the whole thread
+            shot["rawPath"] = str(raw_path)
+            shot["status"] = "failed"
+            shot["error"] = f"ffmpeg 处理失败：{exc}"
+            shot["jobId"] = ""
+            self._patch_shot(project_id, index, shot)
+            return "failed", shot["error"]
         shot["rawPath"] = str(raw_path)
         shot["videoPath"] = str(video_path)
         shot["status"] = "succeeded"

@@ -34,6 +34,72 @@ def api(tmp_path, monkeypatch, fake_probe):
         yield client, ctx, tmp_path
 
 
+def test_director_patch_assets_only_marks_later_stages(api) -> None:
+    client, ctx, _tmp = api
+    created = client.post(
+        "/api/director/projects",
+        json={
+            "entry": "idea",
+            "title": "凶宅",
+            "idea": "一句话",
+            "g0": {"aspect": "9:16", "styleBase": "BASE_ANIME"},
+        },
+    )
+    project_id = created.json()["project"]["id"]
+    project = ctx.director.load(project_id)
+    project["stages"].update(
+        {"g0": "confirmed", "script": "confirmed", "assets": "done", "shots": "confirmed", "compile": "confirmed"}
+    )
+    ctx.director.save(project)
+    response = client.patch(
+        f"/api/director/projects/{project_id}",
+        json={
+            "assets": {
+                "items": [
+                    {"role": "character", "name": "顾深", "seed": 1, "prompt": "p", "definition": "d"}
+                ],
+                "budget": 9,
+                "warnings": [],
+            }
+        },
+    )
+    assert response.status_code == 200, response.text
+    stages = response.json()["project"]["stages"]
+    assert stages["script"] == "confirmed"
+    assert stages["assets"] == "ready"
+    assert stages["shots"] == "stale"
+    assert stages["compile"] == "stale"
+
+
+def test_director_service_readiness_comes_from_the_model_catalog(api, monkeypatch) -> None:
+    _client, ctx, _tmp = api
+    monkeypatch.setattr(
+        ctx.models,
+        "scan",
+        lambda: {
+            "roles": {
+                "diffusion": [{"name": "ideogram_4.6_bf16.safetensors", "modelFamily": "ideogram4"}],
+                "upscale": [
+                    {
+                        "name": "relayvsr_x2_lightx2v_int8_convrot.safetensors",
+                        "path": "F:/models/upscale_models/relayvsr_x2_lightx2v_int8_convrot.safetensors",
+                    }
+                ],
+                "vae": [
+                    {
+                        "name": "relayvsr_flash_vae_x2_fp32.safetensors",
+                        "path": "F:/models/vae/relayvsr_flash_vae_x2_fp32.safetensors",
+                    }
+                ],
+            }
+        },
+    )
+    assert ctx.directorservice._ideogram_ready() is True
+    model, vae = ctx.directorservice._upscaler_provider()
+    assert model.endswith("relayvsr_x2_lightx2v_int8_convrot.safetensors")
+    assert vae.endswith("relayvsr_flash_vae_x2_fp32.safetensors")
+
+
 def test_director_options_returns_readiness(api) -> None:
     client, _ctx, _tmp = api
     response = client.get("/api/director/options")

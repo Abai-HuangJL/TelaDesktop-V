@@ -128,6 +128,44 @@ def _wait(store: DirectorStore, project_id: str, predicate, timeout: float = 5.0
     raise AssertionError(f"director project did not settle: {store.load(project_id).get('stages')}")
 
 
+def test_failed_asset_is_not_retried_in_a_loop(tmp_path: Path, monkeypatch) -> None:
+    store, service, _runner, _jobs = _service(tmp_path)
+    project = _project(store)
+    calls: list[str] = []
+
+    def always_fail(project_id: str, _project: dict, asset: dict) -> tuple[str, str]:
+        calls.append(str(asset.get("id")))
+        asset["status"] = "failed"
+        asset["error"] = "模拟失败"
+        service._patch_asset(project_id, str(asset.get("id")), asset)
+        return "failed", "模拟失败"
+
+    monkeypatch.setattr(service, "_generate_asset", always_fail)
+    service.start_assets(project["id"])
+    settled = _wait(store, project["id"], lambda p: p["stages"]["assets"] in {"done", "failed"})
+    assert settled["stages"]["assets"] == "failed"
+    assert calls == ["a1"]
+
+
+def test_start_assets_resets_a_stale_rendering_item(tmp_path: Path) -> None:
+    store, service, _runner, _jobs = _service(tmp_path)
+    project = _project(store)
+    project["assets"]["items"][0]["status"] = "rendering"
+    store.save(project)
+    calls: list[str] = []
+
+    def fake_generate(project_id: str, _project: dict, asset: dict) -> tuple[str, str]:
+        calls.append(str(asset.get("id")))
+        asset["status"] = "rendered"
+        service._patch_asset(project_id, str(asset.get("id")), asset)
+        return "succeeded", ""
+
+    service._generate_asset = fake_generate  # type: ignore[method-assign]
+    service.start_assets(project["id"])
+    _wait(store, project["id"], lambda p: p["stages"]["assets"] in {"done", "failed"})
+    assert calls == ["a1"]
+
+
 def test_assets_generate_runs_ideogram_then_upscale(tmp_path: Path, monkeypatch) -> None:
     _fake_media(monkeypatch)
     store, service, runner, _jobs = _service(tmp_path)
@@ -183,6 +221,12 @@ def test_render_shot_uses_generated_audio_and_slot_refs(tmp_path: Path, monkeypa
     assert len(render_specs) == 1
     assert render_specs[0]["audio"]["mode"] == "generate"
     assert render_specs[0]["refs"][0]["path"].endswith("a.png")
+    # The engine writes the raw clip into raw/; trimming must not overwrite it
+    # at the same path (ffmpeg cannot read and write the same file).
+    assert Path(render_specs[0]["output"]["dir"]).name == "raw"
+    assert settled["shots"][0]["videoPath"].endswith("shots\\shot_001.mp4") or settled["shots"][0][
+        "videoPath"
+    ].endswith("shots/shot_001.mp4")
     assert settled["shots"][0]["status"] == "succeeded"
     assert settled["final"]["status"] == "done"
 
@@ -237,6 +281,40 @@ def test_skip_script_check_records_trail(tmp_path: Path) -> None:
     assert result["scriptCheck"]["status"] == "skipped"
     assert result["scriptCheck"]["at"]
     assert result["stages"]["script"] == "done"
+
+
+def test_generate_stage_passes_the_stage_name_to_the_prompt_service(tmp_path: Path) -> None:
+    class FakePrompts:
+        class _Settings:
+            def section(self, name: str) -> dict:
+                return {"skillDir": "", "refsPerStage": 2, "charBudget": 8000}
+
+        settings = _Settings()
+
+        def __init__(self) -> None:
+            self.payloads: list[dict] = []
+
+        def generate_director_stage(self, payload: dict, *, render_busy: bool = False) -> dict:
+            self.payloads.append(dict(payload))
+            return {"requestId": "dr-x", "stage": payload["stage"], "data": {"episodes": [], "segments": []}, "defects": [], "warnings": []}
+
+    store, service, _runner, _jobs = _service(tmp_path)
+    prompts = FakePrompts()
+    service.prompts = prompts
+    project = store.create(
+        title="凶宅",
+        entry="script",
+        script="顾深：你早就知道了。",
+        g0={"aspect": "9:16", "styleBase": "BASE_ANIME"},
+    )
+    project["stages"]["g0"] = "confirmed"
+    store.save(project)
+    result = service.generate_stage(project["id"], "script", {})
+    assert prompts.payloads[0]["stage"] == "script"
+    assert prompts.payloads[0]["project"]["id"] == project["id"]
+    assert prompts.payloads[0]["settings"]["refsPerStage"] == 2
+    assert result["stage"] == "script"
+    assert result["project"]["scriptCheck"]["status"] == "done"
 
 
 def test_open_llm_stage_rejects_when_llm_busy(tmp_path: Path) -> None:
