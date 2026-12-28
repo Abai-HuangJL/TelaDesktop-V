@@ -296,6 +296,7 @@ def build_messages(
     labels: list[dict[str, str]] | None = None,
     asset_briefs: list[dict[str, str]] | None = None,
     output_language: str = "en",
+    extra_system: str = "",
 ) -> list[dict[str, str]]:
     """Build the chat messages for one prompt compilation."""
     labels = labels if labels is not None else labels_for(spec, target)
@@ -308,6 +309,12 @@ def build_messages(
         _format_contract(target),
         load_skill(target, compact=compact),
     ]
+    extra = str(extra_system or "").strip()
+    if extra:
+        # Director stage contract: appended after the official guide so the
+        # runtime-specific constraints sit last in the system message (ahead
+        # of the Chinese-language override, which must stay authoritative).
+        system_parts.append(extra)
     if output_language == "zh":
         # The bundled skill guide is the English-language baseline and repeats
         # "write in English" in several places. Put the override last so the

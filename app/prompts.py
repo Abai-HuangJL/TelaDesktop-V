@@ -75,6 +75,11 @@ class PromptService:
         self._active_id = ""
 
     # -- status ---------------------------------------------------------
+    @property
+    def busy(self) -> bool:
+        """True while any prompt/director/MV request owns the single-flight lock."""
+        return bool(self._active_id) or self._lock.locked()
+
     def status(self) -> dict[str, Any]:
         config = self.settings.section("promptAssistant")
         provider = str(config.get("provider") or "off")
@@ -347,6 +352,212 @@ class PromptService:
         finally:
             self._active_id = ""
             self._lock.release()
+
+    # -- director workbench ---------------------------------------------
+    def generate_director_stage(
+        self,
+        payload: dict[str, Any],
+        *,
+        render_busy: bool = False,
+        settings_section: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Run one director stage (outline/script/assets/shots/compile) once.
+
+        The service layer owns persistence and stage gates; this method only
+        performs the single-flight LLM call with parse/validate/repair retries.
+        """
+        from . import director_prompt
+
+        stage = str(payload.get("stage") or "")
+        if stage not in director_prompt.STAGES:
+            raise LlmError("DIRECTOR_STAGE_INVALID", "未知的导演阶段", stage)
+        if not settings_section:
+            settings_section = payload.get("settings") if isinstance(payload.get("settings"), dict) else {}
+        if not self._lock.acquire(blocking=False):
+            raise LlmError("LLM_BUSY", "已有一个提示词生成请求在进行", "请等待完成或取消")
+        request_id = f"dr-{_secrets.token_hex(4)}"
+        self._active_id = request_id
+        self._cancel = threading.Event()
+        started = time.perf_counter()
+        try:
+            config = self.settings.section("promptAssistant")
+            provider = str(config.get("provider") or "off")
+            self._require_provider(config, provider, render_busy)
+            if stage == "compile":
+                return self._run_director_compile(
+                    request_id, payload, config, provider, started, settings_section or {}
+                )
+            return self._run_director_json(
+                request_id, stage, payload, config, provider, started, settings_section or {}
+            )
+        finally:
+            self._active_id = ""
+            self._lock.release()
+
+    def _stage_local_tokens(
+        self,
+        messages: list[dict[str, Any]],
+        config: dict[str, Any],
+    ) -> int:
+        """Reserve 2048 tokens for the stage JSON answer inside ``ctx``."""
+        ctx = int(config.get("ctxSize") or 32768)
+        prompt_tokens = sum(
+            estimate_tokens(str(message.get("content") or ""))
+            for message in messages
+        )
+        available = ctx - prompt_tokens - 2048
+        if available < 1024:
+            raise LlmError(
+                "LLM_CONTEXT_TOO_SMALL",
+                "本地模型上下文不足以生成导演阶段内容",
+                f"ctx={ctx}, prompt≈{prompt_tokens}, reserve=2048",
+            )
+        return min(LOCAL_MAX_TOKENS, available)
+
+    def _director_stage_chat(
+        self,
+        provider: str,
+        messages: list[dict[str, Any]],
+        config: dict[str, Any],
+    ) -> ChatResult:
+        """One director stage call, reusing the configured provider."""
+        cloud = config.get("cloud") or {}
+        if provider == "cloud":
+            base = int(cloud.get("maxTokens") or 4096)
+            return self._chat(
+                provider,
+                messages,
+                config,
+                0.0,
+                max_tokens=min(32768, max(8192, base)),
+                temperature=0.5,
+                timeout=max(300.0, float(cloud.get("timeoutS") or 180)),
+            )
+        if self.local is None:
+            raise LlmError("LLM_NOT_INSTALLED", "未配置本地 llama.cpp")
+        return self._chat(
+            provider,
+            messages,
+            config,
+            0.0,
+            max_tokens=self._stage_local_tokens(messages, config.get("local") or {}),
+            temperature=0.4,
+            timeout=600.0,
+        )
+
+    def _run_director_json(
+        self,
+        request_id: str,
+        stage: str,
+        payload: dict[str, Any],
+        config: dict[str, Any],
+        provider: str,
+        started: float,
+        settings_section: dict[str, Any],
+    ) -> dict[str, Any]:
+        from . import director_prompt
+
+        messages = director_prompt.build_stage_messages(stage, payload)
+        best: tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], ChatResult] | None = None
+        defects: list[dict[str, Any]] = []
+        attempts = 0
+        for attempt in range(3):
+            attempts = attempt + 1
+            self._phase(request_id, "generating", f"生成{stage}…", started)
+            result = self._director_stage_chat(provider, messages, config)
+            try:
+                data, defects, warnings = director_prompt.parse_stage(stage, result.content, payload)
+            except director_prompt.StageParseError as exc:
+                data, defects, warnings = None, [{"code": exc.code, "message": exc.message, "field": exc.field}], []
+            if data is not None and (best is None or len(defects) < len(best[1])):
+                best = (data, defects, warnings, result)
+            if data is not None and not defects:
+                break
+            messages = [
+                *messages,
+                {"role": "assistant", "content": result.content},
+                {"role": "user", "content": director_prompt.repair_instruction(defects)},
+            ]
+        if best is None:
+            raise LlmError(
+                "DIRECTOR_STAGE_FAILED",
+                "模型没有返回可用的阶段产物",
+                "; ".join(d["message"] for d in defects),
+            )
+        data, defects, warnings, result = best
+        meta = result.as_meta()
+        meta["elapsedMs"] = int((time.perf_counter() - started) * 1000)
+        meta["stage"] = stage
+        meta["attempts"] = attempts
+        return {
+            "requestId": request_id,
+            "stage": stage,
+            "data": data,
+            "defects": defects,
+            "warnings": warnings,
+            "meta": meta,
+        }
+
+    def _run_director_compile(
+        self,
+        request_id: str,
+        payload: dict[str, Any],
+        config: dict[str, Any],
+        provider: str,
+        started: float,
+        settings_section: dict[str, Any],
+    ) -> dict[str, Any]:
+        from . import director_prompt
+        from .prompt_h3 import validate_prompt
+
+        plan = director_prompt.compile_plan(payload, settings_section)
+        messages = plan["messages"]
+        labels = plan["labels"]
+        seconds = float(plan["seconds"])
+        shots = int(plan["shots"])
+        best: tuple[dict[str, Any], ChatResult] | None = None
+        for _attempt in range(3):
+            self._phase(request_id, "generating", "编译 H3 提示词…", started)
+            result = self._director_stage_chat(provider, messages, config)
+            prompt = finalize(
+                result.content,
+                target="Ref2VA",
+                seconds=seconds,
+                shots=shots,
+                labels=labels,
+                output_language="en",
+            )
+            defects = list(prompt.get("defects") or [])
+            if best is None or len(defects) < len(best[0].get("defects") or []):
+                best = (prompt, result)
+            if not defects:
+                break
+            messages = [
+                *messages,
+                {"role": "assistant", "content": result.content},
+                {"role": "user", "content": director_prompt.repair_instruction(defects)},
+            ]
+        assert best is not None
+        prompt, result = best
+        _missing, warnings = validate_prompt(
+            prompt.get("text") or "",
+            target="Ref2VA",
+            seconds=seconds,
+            shots=shots,
+            labels=labels,
+            output_language="en",
+        )
+        meta = result.as_meta()
+        meta["elapsedMs"] = int((time.perf_counter() - started) * 1000)
+        meta["stage"] = "compile"
+        return {
+            "requestId": request_id,
+            "stage": "compile",
+            "data": {"prompt": prompt, "warnings": warnings},
+            "defects": list(prompt.get("defects") or []),
+            "warnings": warnings,
+            "meta": meta,
+        }
 
     def _chat_mv(
         self,
@@ -1142,24 +1353,28 @@ class PromptService:
         messages: list[dict[str, Any]],
         config: dict[str, Any],
         started: float,
+        *,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+        timeout: float | None = None,
     ) -> ChatResult:
         cloud = config.get("cloud") or {}
         local = config.get("local") or {}
         if provider == "cloud":
             return self.cloud.chat(
                 messages,
-                temperature=cloud.get("temperature", 0.6),
-                max_tokens=cloud.get("maxTokens", 4096),
-                timeout=cloud.get("timeoutS", 180),
+                temperature=cloud.get("temperature", 0.6) if temperature is None else temperature,
+                max_tokens=cloud.get("maxTokens", 4096) if max_tokens is None else max_tokens,
+                timeout=cloud.get("timeoutS", 180) if timeout is None else timeout,
                 cancel=self._cancel,
             )
         if self.local is None:
             raise LlmError("LLM_NOT_INSTALLED", "未配置本地 llama.cpp")
         return self.local.chat(
             messages,
-            temperature=LOCAL_TEMPERATURE,
-            max_tokens=self._local_max_tokens(messages, local),
-            timeout=300,
+            temperature=LOCAL_TEMPERATURE if temperature is None else temperature,
+            max_tokens=self._local_max_tokens(messages, local) if max_tokens is None else max_tokens,
+            timeout=300 if timeout is None else timeout,
             cancel=self._cancel,
         )
 

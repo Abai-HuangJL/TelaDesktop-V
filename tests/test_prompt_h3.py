@@ -227,3 +227,24 @@ def test_context_budget() -> None:
     guide = "x" * 4000
     assert prompt_h3.fits_context(system=guide, brief="short", max_tokens=512, ctx=16384)
     assert not prompt_h3.fits_context(system=guide, brief="short", max_tokens=4096, ctx=2048)
+
+
+def test_build_messages_appends_extra_system_before_language_override() -> None:
+    from app.prompt_h3 import build_messages
+
+    spec = {"mode": "ref2va-multi", "refs": [{"kind": "image", "path": "D:/a.png", "name": "顾深"}]}
+    messages = build_messages(
+        "Ref2VA", spec, "brief", "draft", seconds=8, shots=2, extra_system="DIRECTOR CONTRACT"
+    )
+    system = messages[0]["content"]
+    assert system.rstrip().endswith("DIRECTOR CONTRACT")
+    assert system.count("DIRECTOR CONTRACT") == 1
+
+
+def test_build_messages_without_extra_system_is_unchanged() -> None:
+    from app.prompt_h3 import build_messages
+
+    spec = {"mode": "ref2va-multi", "refs": [{"kind": "image", "path": "D:/a.png", "name": "顾深"}]}
+    a = build_messages("Ref2VA", spec, "brief", "draft", seconds=8, shots=2)
+    b = build_messages("Ref2VA", spec, "brief", "draft", seconds=8, shots=2, extra_system="")
+    assert a == b
