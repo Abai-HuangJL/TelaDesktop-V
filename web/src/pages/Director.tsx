@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, CheckCircle2, FileDown, Play, RefreshCw, Square } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Cloud, Cpu, FileDown, Play, RefreshCw, Square } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import type { DirectorAsset, DirectorOptions, DirectorProject, DirectorShot, DirectorThinkingLevel } from "../lib/types";
 import { DIRECTOR_HASH } from "../lib/router";
@@ -19,6 +19,7 @@ import {
   usePageMeta,
 } from "../components/ui";
 import { useDirectorStream } from "../stores/director";
+import { OutlineView } from "../components/director/OutlineView";
 import { toast } from "../stores/toasts";
 
 const STAGE_KEYS = ["g0", "outline", "script", "assets", "shots", "compile", "render"] as const;
@@ -57,6 +58,22 @@ function isCancelled(error: unknown): boolean {
   return error instanceof ApiError && error.code === "LLM_CANCELLED";
 }
 
+function serviceHost(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+const LOCAL_STATE_LABEL: Record<string, string> = {
+  stopped: "未启动",
+  starting: "启动中",
+  ready: "运行中",
+  stopping: "停止中",
+  failed: "启动失败",
+};
+
 function statusTone(status: string): "success" | "info" | "danger" | "warn" | "neutral" {
   if (status === "done" || status === "confirmed") return "success";
   if (status === "running") return "info";
@@ -85,6 +102,13 @@ export function DirectorPage({
     },
   });
   const optionsQuery = useQuery({ queryKey: ["director-options"], queryFn: () => api.directorOptions() });
+  const llmStatusQuery = useQuery({
+    queryKey: ["llm"],
+    queryFn: api.llm,
+    staleTime: 0,
+    refetchInterval: 4000,
+  });
+  const llmStatus = llmStatusQuery.data;
   const project = projectQuery.data?.project;
   const options = optionsQuery.data;
   const stream = useDirectorStream();
@@ -205,6 +229,42 @@ export function DirectorPage({
     });
   };
   const streamShowsReasoning = (stream.thinkingLevel || thinkingLevel) !== "off";
+  let modelService: {
+    kind: "local" | "cloud" | "off";
+    label: string;
+    model: string;
+    state: string;
+    endpoint: string;
+  } | null = null;
+  if (llmStatus) {
+    if (llmStatus.provider === "local") {
+      const local = llmStatus.local;
+      const state = !local.installed ? "未安装" : LOCAL_STATE_LABEL[local.state] || local.state;
+      modelService = {
+        kind: "local",
+        label: "本地 llama.cpp",
+        model: local.modelLabel || local.runningModelLabel || "未选择模型",
+        state: local.modelPendingRestart ? `${state} · 切换模型需重启` : state,
+        endpoint: local.port ? `127.0.0.1:${local.port}` : "",
+      };
+    } else if (llmStatus.provider === "cloud") {
+      modelService = {
+        kind: "cloud",
+        label: "云端 OpenAI 兼容",
+        model: llmStatus.cloud.model || "未填写模型",
+        state: llmStatus.cloud.keySet ? "已配置" : "缺少 API Key",
+        endpoint: serviceHost(llmStatus.cloud.baseUrl || llmStatus.cloud.endpoint),
+      };
+    } else {
+      modelService = {
+        kind: "off",
+        label: "未启用模型服务",
+        model: "",
+        state: "未配置",
+        endpoint: "",
+      };
+    }
+  }
 
   return (
     <div className="page">
@@ -254,6 +314,38 @@ export function DirectorPage({
           </div>
         </div>
       </header>
+
+      <div className="director-model-bar" aria-label="当前模型服务">
+        <span className="director-model-bar-title">当前模型服务</span>
+        {modelService ? (
+          <>
+            <span className={`director-model-kind is-${modelService.kind}`}>
+              {modelService.kind === "local" ? <Cpu size={13} /> : <Cloud size={13} />}
+              {modelService.label}
+            </span>
+            {modelService.model && <strong className="director-model-name">{modelService.model}</strong>}
+            <span
+              className={`director-model-state ${
+                modelService.state.startsWith("运行中") || modelService.state === "已配置"
+                  ? "is-ready"
+                  : modelService.state.startsWith("启动中")
+                    ? "is-pending"
+                    : modelService.state === "启动失败"
+                      ? "is-failed"
+                      : ""
+              }`}
+            >
+              {modelService.state}
+            </span>
+            {modelService.endpoint && <span className="director-model-endpoint">{modelService.endpoint}</span>}
+          </>
+        ) : (
+          <Spinner size={12} />
+        )}
+        <button type="button" className="director-model-change" onClick={() => onNavigate("#/settings/prompt")}>
+          更换模型
+        </button>
+      </div>
 
       <nav aria-label="导演流程">
         <ol className="director-steps">
@@ -454,9 +546,13 @@ export function DirectorPage({
                   </div>
                 </div>
                 {!streamShowsReasoning && stream.thinking && (
-                  <InlineAlert tone="warn" title="当前模型仍返回了推理内容">
-                    本次已选择「关闭思考」，但当前模型端点没有接受该设置，已折叠推理内容仅显示阶段进度。可换用本地模型
-                    llama.cpp，或检查云端端点是否支持关闭思考。
+                  <InlineAlert tone="warn" title="模型仍返回了推理内容">
+                    {llmStatus?.provider === "local" && modelService
+                      ? `本次已选择「关闭思考」，并向本地模型 ${modelService.model} 发送了预算 0，但模型仍返回了推理内容；该模型的对话模板可能不支持关闭思考。`
+                      : llmStatus?.provider === "cloud" && modelService
+                        ? `本次已选择「关闭思考」，云端端点（${modelService.model}）仍返回了推理内容；该端点可能不支持关闭思考或忽略了该参数。`
+                        : "本次已选择「关闭思考」，但模型仍返回了推理内容；当前模型服务可能不支持关闭思考。"}{" "}
+                    推理内容已折叠，仅显示阶段进度。
                   </InlineAlert>
                 )}
                 {stream.status === "failed" && (
@@ -467,7 +563,7 @@ export function DirectorPage({
               </section>
             )}
             {project.outline ? (
-              <pre className="cmd-block">{JSON.stringify(project.outline, null, 2)}</pre>
+              <OutlineView outline={project.outline} />
             ) : (
               <EmptyState title="还没有大纲" description="点击「生成大纲」调用现有提示词助手。" />
             )}

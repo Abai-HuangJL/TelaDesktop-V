@@ -393,7 +393,7 @@ def test_chat_sends_reasoning_budget_when_thinking_is_on(tmp_path: Path, monkeyp
     assert bodies[0]["reasoning_budget_tokens"] == 2048
 
 
-def test_chat_sends_reasoning_off_flags_without_budget(tmp_path: Path, monkeypatch) -> None:
+def test_chat_sends_reasoning_off_flags_with_zero_budget(tmp_path: Path, monkeypatch) -> None:
     bodies: list[dict] = []
     fake = FakeClient([_chat_payload("ok", finish="stop", completion=8)], bodies)
     monkeypatch.setattr(httpx, "Client", lambda **_kwargs: fake)
@@ -406,7 +406,7 @@ def test_chat_sends_reasoning_off_flags_without_budget(tmp_path: Path, monkeypat
     assert result.content == "ok"
     assert bodies[0]["chat_template_kwargs"] == {"enable_thinking": False}
     assert bodies[0]["reasoning_effort"] == "none"
-    assert "reasoning_budget_tokens" not in bodies[0]
+    assert bodies[0]["reasoning_budget_tokens"] == 0
 
 
 def test_chat_empty_error_reports_finish_reason_and_usage(

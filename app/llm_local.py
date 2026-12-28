@@ -357,9 +357,11 @@ class LlamaServer:
             request_body["chat_template_kwargs"] = {"enable_thinking": attempt_thinking}
             if not attempt_thinking:
                 # Newer llama-server also understands the OAI spelling; sending
-                # both keeps "off" effective across template versions.
+                # both keeps "off" effective across template versions.  Some
+                # templates (e.g. Inkling) ignore the flag but honour a zero
+                # thinking budget, so keep the budget at 0 instead of dropping it.
                 request_body["reasoning_effort"] = "none"
-                request_body.pop("reasoning_budget_tokens", None)
+                request_body["reasoning_budget_tokens"] = 0
             if on_delta is not None:
                 data = self._post_chat_stream(port, token, request_body, timeout, cancel, on_delta)
             else:

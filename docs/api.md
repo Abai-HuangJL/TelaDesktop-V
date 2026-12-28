@@ -1083,9 +1083,9 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
   思考强度为 `off` 时左栏只显示阶段进度，若模型仍返回推理则折叠并提示端点未接受关闭设置。
 - 思考强度：项目级 `llm.thinking`（`off | low | medium | high`，默认 `off`，PATCH 改）作用于导演台
   全部 LLM 阶段（大纲 / 剧本 / 资产抽取 / 分镜 / 编译）；各阶段请求体也接受同名 `thinking` 覆盖。
-  本地 provider：`off` → `chat_template_kwargs.enable_thinking=false` + `reasoning_effort=none`
-  （并移除预算）；`low/medium/high` → `enable_thinking=true` + `reasoning_budget_tokens`
-  （1024 / 4096 / 8192，且不超过阶段 token 上限的一半）。
+  本地 provider：`off` → `chat_template_kwargs.enable_thinking=false` + `reasoning_effort=none` +
+  `reasoning_budget_tokens=0`（部分模板忽略前两者，但预算 0 可强制结束思考）；`low/medium/high` →
+  `enable_thinking=true` + `reasoning_budget_tokens`（1024 / 4096 / 8192，且不超过阶段 token 上限的一半）。
   云端 provider：发送 `reasoning_effort`（`off` → `none`，其余同名），并同时尝试
   `enable_thinking` / `chat_template_kwargs.enable_thinking`（禁用或启用）；端点返回 400/422 时
   先去掉模板开关、再去掉 `reasoning_effort` 重试。仅大纲阶段把以上设置以 SSE 流式展示；

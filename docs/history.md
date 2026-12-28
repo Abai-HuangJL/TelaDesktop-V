@@ -141,6 +141,8 @@
 > 发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希；`dist\` 仅留安装包（免安装目录已按脚本移除）。
 > `build.ps1` / `installer\installer.nsi` 的 UTF-8 BOM 复核仍在（`EF BB BF`）。**未发布** GitHub Release。
 >
+> **构建记录（2026-12-29，`0.21.0`，导演台完善后重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0` 完整流水线通过（前端、PyInstaller 47.7 MB、冒烟、NSIS）；冒烟健康检查通过（引擎未激活 / installable，RTX 5090 / 驱动 621.47）。产物：`dist\TelaDesktop-Setup-0.21.0.exe` **24,426,052 B**，SHA256 `3B03982EC3B69D41639596C81AF89BFC91C5EF80F699FBB28758735D2986A538`，FileVersion/ProductVersion `0.21.0`；发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希。
+>
 > **UI/UX 优化与大纲流式（2026-12-28，同版本）**：按 `ui-ux-pro-max` 做了一轮导演台视觉 / 交互重构：
 > 创建页入口改为 100% 等宽分段选项卡（`role=tablist`）；「一句话创意」升级为多行 `textarea`；
 > 移除创建表单里的画幅 / 时长档 / 画风，统一在 G0 锁卡设置（创建页信息条解释原因）；
@@ -175,6 +177,19 @@
 > （SSE 解析 / 非流式回退 / 大纲流事件顺序 / 思考强度归一化）与本地思维预算、关闭信号、云端
 > 多级回退、项目级 `llm` 持久化、取消恢复阶段状态测试，全量 **1670 passed**；`pnpm build` 通过
 > （1810 modules，`index-BC8OMBTt.js` 1,037.23 kB / `index-CQLOzmEK.css` 147.16 kB）。
+>
+> **导演台继续完善（2026-12-29，分支 `feat/director-polish`）**：① 项目页新增「当前模型服务」条：
+> 复用 `GET /api/llm`（每 4 s 刷新）显示本地 llama.cpp / 云端 OpenAI 兼容 / 未启用、模型名、运行状态
+> （未启动 / 启动中 / 运行中 / 启动失败 / 切换模型需重启 / 已配置 / 缺少 API Key）与本地端口或云端主机；
+> 「更换模型」跳设置 → 提示词助手。② 大纲结果改为 `components/director/OutlineView.tsx` 卡片：
+> 一句话故事、分集卡片（集数 / 本集功能 / 开场 3 秒 / 钩子 / 付费卡点 / 结尾悬念 / 本集梗概）、空间锚点
+> 建议（固定物 / 人物站位 / 方位 / 门与开合状态），不再 `pre` 展示 JSON。③ 核对黄色警告：已确认当前
+> 安装配置使用本地 llama.cpp + `Inkling-2-Mini-UD-Q4_K_XL`，旧请求在 `enable_thinking=false` +
+> `reasoning_effort=none` 下仍返回 662 字符推理，因此“模型仍返回了推理内容”的事实判断成立；但旧提示
+> “可换用本地模型 llama.cpp”不准确（本来就在本地）。实测该模板还要求 `reasoning_budget_tokens=0`：
+> 同样的关闭请求加预算 0 后推理 0 字符、内容 54 字符，而不加预算时推理 1,461 字符；因此本地关闭改为
+> 始终发送预算 0（不再移除预算），并同步修改警告文案为按实际模型服务说明，不再误导切换通道。
+> 全量 **1670 passed**。
 
 ## 0.20.0 图像 / 视频超分（2026-12-27）
 
