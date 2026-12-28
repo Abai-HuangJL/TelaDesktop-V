@@ -16,6 +16,49 @@
 
 ---
 
+## 0.21.0 导演台（2026-12-28）
+
+> 新增「导演台」（`#/generate/director`，侧栏「视频生成 → 导演台」）：一句话创意 / 已有剧本两条链共用
+> 一条阶段流水线 `g0 → outline → script → assets → shots → compile → render`，末尾可导出投喂包。
+> 新模块：`app/director.py`（`DirectorStore` + 项目 / 资产 / 渲染归一化）、`app/director_prompt.py`
+> （阶段契约 / JSON 解析 / 编译 brief / 投喂包文本）、`app/director_lint.py`（阻断子集机检）、
+> `app/directorspec.py`（`build_asset_spec` / `build_asset_upscale_spec` / `build_shot_spec`）、
+> `app/directorservice.py`（阶段门 / 资产出图线程 / 渲染线程 / 导出）。`PromptService.generate_director_stage()`
+> 复用现有 `_lock` / `_cancel` / `_require_provider` / `_chat` 单飞；`prompt_h3.build_messages(..., extra_system=...)`；
+> `mvmedia.trim_shot(..., audio_segment=None)` / `concat_shots(..., keep_audio=True)`；`app/paths.py` 的
+> `director_dir()` / `director_skill_dir()`，`app/config.py` 的 `director` 段；`app/server.py` 的 22 条
+> `/api/director/*` 路由 + `DirectorError` 映射 + `director.state` SSE；前端 `DirectorHome.tsx` / `Director.tsx`
+> + 路由 / 侧栏 / SSE / `api.ts` / `types.ts`。
+>
+> 资产：三清单 → 资产清单（`role ∈ character/scene/prop/frame`、`slot` 1..9 连续、超出降级 `textOnly`）；
+> 资产图 Ideogram 4.6 **纯文生图**（`refs=[]`）→ 自动 RelayVSR ×2；帧锚图可在资产表新增。分镜段 4–15 s，
+> 逐段 `ref2va-multi`（refs 按槽位全挂、`audio=generate`），默认 `0.5 MP` + SelfLift ×2（可改、可关闭）；
+> 截帧保留内嵌音轨，`concat_shots(keep_audio=True)` 合成带音轨成片。投喂包三件套
+> （`段NN_时长_标题.txt` / `图槽表.md` / `清单.json`）到 `<output>/director/<id>/feed/`。
+> `forest-laoli-h3` v3.3.1（MIT，commit `b7618696e8fa699585842a0aeead87c64207fdaa`）随包分发到
+> `resources/skills/forest-laoli-h3/`（含 `LICENSE` / `README.md` / `SOURCE.md` 逐文件 SHA256），
+> 另有自写 `resources/skills/director-contract/` 兜底；`director.skillDir` 可覆盖。
+>
+> 用法：`#/generate/director` 新建（入口 / 标题 / 一句话创意或剧本 / G0 锁卡）→ 阶段工作台：
+> 锁卡 → 大纲 → 剧本（链 2 体检默认跑、可跳过留痕）→ 资产（抽取 / 生成全部图 / 单张重出 / 帧锚 / 确认）
+> → 分镜（切分镜 / 段卡）→ 提示词（逐段编译 / 手改）→ 渲染（参数、开始 / 停止 / 重跑首段 / 重新合成 /
+> 重置 / 导出投喂包）。模型配置复用提示词助手；缺 Ideogram / RelayVSR 时资产阶段阻断并给提示。
+>
+> 测试：`tests/test_director_store.py`、`test_director_prompt.py`、`test_director_lint.py`、
+> `test_directorspec.py`、`test_directorservice.py`、`test_director_skill.py`、`test_prompts_director.py`、
+> `test_api_director.py`、`test_paths.py`、`test_config.py`，以及 `test_prompt_h3.py` / `test_mvmedia.py` /
+> `test_route_targets.py` 的追加。`pytest`（全量）**1650 passed**；`tsc --noEmit` 0 error；
+> `pnpm build` 通过（1809 modules，bundle `index-BA4cXyv2.js` 1,029.01 kB / `index-BEw5Ahq_.css` 138.98 kB）；
+> `python -m app.main --smoke-test` 通过（`version 0.21.0`，本会话用 `TELA_DATA_DIR=.tmp\smoke-data`）。
+> 真机验收未做（本机未确认 Ideogram 4.6 权重与 H3 检查点齐备），**未执行** `build.ps1` 打包、NSIS 安装包与 GitHub Release。
+>
+> 文件：`app/director.py`、`app/director_prompt.py`、`app/director_lint.py`、`app/directorspec.py`、
+> `app/directorservice.py`、`app/prompt_h3.py`、`app/prompts.py`、`app/mvmedia.py`、`app/paths.py`、
+> `app/config.py`、`app/server.py`、`web/src/pages/Director.tsx`、`web/src/pages/DirectorHome.tsx`、
+> `web/src/lib/router.ts`、`web/src/lib/api.ts`、`web/src/lib/types.ts`、`web/src/lib/useEvents.ts`、
+> `web/src/App.tsx`、`web/src/components/Sidebar.tsx`、`web/src/styles.css`、`resources/skills/forest-laoli-h3/`、
+> `resources/skills/director-contract/`，以及测试与文档。
+
 ## 0.20.0 图像 / 视频超分（2026-12-27）
 
 > 新增独立超分能力：隐藏模式 `upscale`（`MODE_META` 标签「图像/视频超分」、`inputs`/`requires`

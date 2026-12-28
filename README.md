@@ -13,7 +13,7 @@ llama.cpp / FFmpeg，以及**你主动使用云端提示词助手 / 素材理解
 
 | | |
 | --- | --- |
-| 当前版本 | **`0.20.0`**（2026-12-27），发布包见 [GitHub Releases](https://github.com/mailzwj/TelaDesktop/releases/latest) |
+| 当前版本 | **`0.21.0`**（2026-12-28），发布包见 [GitHub Releases](https://github.com/mailzwj/TelaDesktop/releases/latest) |
 | 平台 | Windows 10/11 x64，NVIDIA RTX 20/30/40/50 系与 GTX 16 系（`sm_75` / `sm_86` / `sm_89` / `sm_120` / `sm_121`）；`sm_75` 需用 tela 源码自编译含 75 内核的引擎 |
 | 形态 | 单实例桌面进程，WebView2 窗口 + 本地 FastAPI，SPA 与 API 同源 |
 | 许可 | 本项目 Apache-2.0；tela 引擎与其模型权重另有协议，见[协议与上游依赖](#协议与上游依赖) |
@@ -43,6 +43,10 @@ llama.cpp / FFmpeg，以及**你主动使用云端提示词助手 / 素材理解
 - **MV 制作**：`#/generate/mv` 歌曲音频 + 歌手参考图 → 内嵌 `h3-mv-spec-v2` 技能生成结构化分镜 →
   逐镜复用原音频渲染并截帧落盘 → ffmpeg 拼接并替换完整歌曲；支持可切换基础模型 / 画幅 / 分辨率、
   中途终止与继续、项目持久化与最近项目列表；渲染设置展示模型依赖并提供「必读」弹窗。
+- **导演台**：`#/generate/director` 一句话创意或已有剧本 → 锁卡 → 大纲 → 剧本 → 资产（Ideogram 纯文生图 +
+  自动 RelayVSR ×2 + 帧锚图）→ 分镜段 → H3 Ref2VA 六段式提示词 → 逐镜 `ref2va-multi`（默认 0.5 MP +
+  SelfLift ×2，可改可关）→ 合成 → 投喂包（段 txt / 图槽表 / 清单.json）；阶段门 + `stale` 传播 +
+  阻断子集机检；`forest-laoli-h3` v3.3.1（MIT）随包分发。
 - **生成工作台**：18 种 Spec 模式中的 12 张卡片、素材槽（图片 / 视频 / 音频，顺序即 `<Picture N>`，支持拖入与点击插入引用）、
   六段式提示词、参数面板、37 组 138 条硬约束校验、命令预览与 `.ps1` / `.bat` 导出、草稿自动保存。
 - **队列与作品库**：串行 GPU 独占队列、实时采样预览（TAEH3 / ANSI / Kitty）、日志流与 22 类失败诊断、
@@ -295,8 +299,15 @@ Tela Desktop 本身不打包 tela 引擎（除非构建时显式传入 `-EngineD
 
 ## 版本记录
 
-当前 `0.20.0`（2026-12-27）。最近几个版本的要点：
+当前 `0.21.0`（2026-12-28）。最近几个版本的要点：
 
+- **0.21.0** —— 新增「导演台」（`#/generate/director`）：一句话创意或已有剧本两条链共用
+  `锁卡 → 大纲 → 剧本 → 资产 → 分镜 → H3 提示词 → 逐镜渲染 → 合成 → 投喂包` 流水线；
+  资产图走 Ideogram 纯文生图 + 自动 RelayVSR ×2（含帧锚图）；分镜段 4–15 s，逐段
+  `ref2va-multi`（默认 0.5 MP + SelfLift ×2，可改可关），截帧保留内嵌音轨并合成；
+  阶段门 + `stale` 传播 + 阻断子集机检（`app/director_lint.py`）；投喂包三件套
+  （`段NN_时长_标题.txt` / `图槽表.md` / `清单.json`）；`forest-laoli-h3` v3.3.1（MIT）随包分发；
+  模型配置复用现有提示词助手。完整 H1–H42 机检接入留 P2。
 - **0.20.0** —— 新增隐藏模式 `upscale`（图像 / 视频超分）：`#/tools/upscale` 整页，`render -i <source>
   --upscaler <model>[:x<scale>][:vae=…][:quant=…]… -o <out>`，只发超分白名单参数；视频保留帧率与音轨；
   规则 37（`V37_*`）；引擎能力 `capabilities.upscaler`（0.5.19+，`CAPABILITY_PROBE_VERSION=6`）；

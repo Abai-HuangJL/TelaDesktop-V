@@ -29,6 +29,11 @@ app/                     Python 后端
   prompts.py             提示词助手编排（云端 / 本地、修复重试、SSE）
   prompt_h3.py / prompt_dub.py / prompt_facefix.py   三种模式的提示词规范与校验
   prompt_language.py     AI 优化输出语言（中文 / English）
+  director.py            导演台项目存储（DirectorStore）与资产 / 渲染归一化
+  director_prompt.py     导演台阶段契约、JSON 解析、编译 brief、投喂包文本
+  director_lint.py       导演台阻断子集机检
+  directorspec.py        资产出图 / 超分 / 逐镜 ref2va-multi 的 spec 构建
+  directorservice.py     导演台阶段门、资产出图、逐镜渲染与投喂包导出
   assetvision.py         参考素材理解：图片转码、视频抽帧、音频元数据、缓存
   llm_cloud.py / llm_local.py / llm_common.py    LLM 双通道与 llama-server 生命周期
   updater.py / updateservice.py  客户端自更新检查、下载、安装编排
@@ -40,13 +45,15 @@ tests/                   pytest（不依赖真实引擎或 GPU）
 web/                     React 18 + TypeScript + Vite 前端
   src/pages/             Overview / Generate / AudioAsr / AudioClone / Queue / Library / Assets /
                          Presets / Tools / Storyboard / RefMod / Inpaint / Upscale / Dub / PromptAssistant /
-                         Serve / Tutorials / Settings
+                         Serve / Tutorials / Settings / Director / DirectorHome
   src/components/        AppShell、workbench/、queue/、library/、storyboard/、refmod/、
                          inpaint/、prompt/、audio/、assets/、settings/
   src/lib/               api、queries、spec、router、useEvents、theme、mask、promptLanguage
   src/stores/            Zustand：ui / live / toasts / workbench / update / mv
 resources/models/manifest.json   内置模型下载清单
 resources/skills/h3-prompt-writing/   H3 提示词技能（含 SOURCE.md 来源与 sha256）
+resources/skills/forest-laoli-h3/     随包分发的 forest-laoli-h3 v3.3.1（MIT，SOURCE.md 记录 commit / sha256）
+resources/skills/director-contract/   导演台内置兜底契约（自写）
 resources/tutorials/     内置视频教程清单 manifest.json 与每集抖音二维码 t01.png … t08.png
 installer/               NSIS 脚本、许可证、图标、版本资源模板
 docs/                    api.md（端点表）、usage.md（使用与排障）、history.md（交付日志）、
@@ -65,6 +72,7 @@ main.py                  PyInstaller 入口（窗口版异常落盘）
 | `#/` | 总览 |
 | `#/generate/minimal` | 极简生成（固定 8 步 / euler / SelfLift 2×） |
 | `#/generate/mv`、`#/generate/mv/<projectId>` | MV 制作（分镜 → 逐镜生成 → 合成） |
+| `#/generate/director`、`#/generate/director/<projectId>` | 导演台（锁卡 → 大纲 / 剧本 → 资产 → 分镜 → 提示词 → 渲染 → 投喂包） |
 | `#/generate/workbench`、`#/generate` | 生成工作台（旧 `#/generate` 兼容） |
 | `#/queue`、`#/queue/<jobId>` | 任务队列 |
 | `#/library`、`#/library/<itemId>` | 作品库 |

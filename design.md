@@ -310,6 +310,12 @@
 > `substitute.py` / `batchplan.py` / `queueio.py` / `presets.py` / `modelplan.py` / `thumbs.py` /
 > `diagnose.py` / `jobprobe.py` / `drafts.py`。故事板页为
 > `src/pages/Tools.tsx`、`src/pages/Storyboard.tsx` 与 `src/components/storyboard/`。
+>
+> **实现现状（2026-12-28，`0.21.0`）**：导演台新增真实模块 `app/director.py`（`DirectorStore`）、
+> `app/director_prompt.py`、`app/director_lint.py`、`app/directorspec.py`、`app/directorservice.py`，
+> 数据在 `<data_root>/director/`、输出在 `<output_dir>/director/`；`resources/skills/forest-laoli-h3/`
+> （随包分发的 MIT 技能）与 `resources/skills/director-contract/`。页面为
+> `src/pages/DirectorHome.tsx`、`src/pages/Director.tsx`。
 
 ```
 tela-gui/
