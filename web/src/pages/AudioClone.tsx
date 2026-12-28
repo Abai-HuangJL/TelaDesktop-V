@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { AudioWaveform, Play, Sparkles, UserRound } from "lucide-react";
+import { AudioWaveform, Play, Sparkles, UserRound, Heart } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../lib/api";
 import { useAudioStatus, useJob } from "../lib/queries";
@@ -16,14 +16,52 @@ import {
   InlineAlert,
   Input,
   Select,
+  Switch,
   usePageMeta,
 } from "../components/ui";
 import { toast } from "../stores/toasts";
 
 const MAX_TEXT = 1000;
 const MAX_REFERENCE_TEXT = 1000;
+const MAX_EMO_TEXT = 200;
+const MAX_STYLE_PREFIX = 100;
 const DEFAULT_TTS_MODEL = "IndexTTS2.5-GGUF";
 const FALLBACK_LANGUAGES = ["zh", "en", "ja", "es", "ar"];
+
+/** Eight emotion dimensions in the order IndexTTS2 expects the vector. */
+const EMO_DIMENSIONS: { key: string; label: string }[] = [
+  { key: "happy", label: "快乐" },
+  { key: "angry", label: "愤怒" },
+  { key: "sad", label: "悲伤" },
+  { key: "afraid", label: "恐惧" },
+  { key: "disgusted", label: "厌恶" },
+  { key: "melancholic", label: "忧郁" },
+  { key: "surprised", label: "惊讶" },
+  { key: "calm", label: "平静" },
+];
+
+type EmoMode = "script" | "text" | "vector";
+const EMO_VECTOR_DEFAULT = EMO_DIMENSIONS.map(() => 0);
+
+/**
+ * Paired fine-grained tags the CosyVoice3 tokenizer registers as special
+ * tokens; insert into the target text around a spoken phrase.
+ */
+const PAIRED_TAG_OPTIONS: { key: string; label: string; open: string; close: string }[] = [
+  { key: "strong", label: "强调", open: "<strong>", close: "</strong>" },
+  { key: "laughter", label: "笑声（成对）", open: "<laughter>", close: "</laughter>" },
+];
+
+/**
+ * Inline nonverbal tags registered by the CosyVoice3 tokenizer; inserted at
+ * the caret in the target text.
+ */
+const INLINE_TAG_OPTIONS: { key: string; label: string; snippet: string }[] = [
+  { key: "breath", label: "呼吸", snippet: "[breath]" },
+  { key: "quick-breath", label: "急促喘息", snippet: "[quick_breath]" },
+  { key: "laughter", label: "笑声", snippet: "[laughter]" },
+  { key: "sigh", label: "叹息", snippet: "[sigh]" },
+];
 
 const LANGUAGE_LABELS: Record<string, string> = {
   auto: "自动判断",
@@ -58,14 +96,27 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
   const [referenceTextAuto, setReferenceTextAuto] = useState(false);
   const [extractJobId, setExtractJobId] = useState<string | null>(null);
   const extractHandled = useRef<string | null>(null);
+  const textRef = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useState("");
   const [language, setLanguage] = useState("auto");
   const [seed, setSeed] = useState("");
   const [model, setModel] = useState("");
   const [jobId, setJobId] = useState<string | null>(null);
 
+  // Emotion control (IndexTTS2). The three sources are mutually exclusive;
+  // whichever is non-empty is sent. Controls follow the model's spec capability.
+  const [emoMode, setEmoMode] = useState<EmoMode>("script");
+  const [emoText, setEmoText] = useState("");
+  const [emoVector, setEmoVector] = useState<number[]>(EMO_VECTOR_DEFAULT);
+  const [emoAlpha, setEmoAlpha] = useState<number | null>(1);
+  const [useRandom, setUseRandom] = useState(false);
+  const [durationFactor, setDurationFactor] = useState<number | null>(1);
+  // VoxCPM2 style prefix.
+  const [stylePrefix, setStylePrefix] = useState("");
+
   const clones = status?.models.clones ?? [];
-  const selectedModel = clones.find((item) => item.directory === model);
+  const selectedModel =
+    clones.find((item) => item.directory === model) ?? status?.models.clone;
   const requiresReferenceText = selectedModel?.requiresReferenceText ?? false;
   // ``null`` means an older checkpoint did not describe its request options.
   const modelUsesReferenceText = selectedModel
@@ -73,6 +124,14 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
     : null;
   const supportsLanguage = selectedModel?.supportsLanguage ?? true;
   const supportsSeed = selectedModel?.supportsSeed ?? true;
+  const supportsEmotion = selectedModel?.supportsEmotion ?? false;
+  const supportsEmoText = selectedModel?.supportsEmoText ?? false;
+  const supportsEmoVector = selectedModel?.supportsEmoVector ?? false;
+  const supportsEmoAlpha = selectedModel?.supportsEmoAlpha ?? false;
+  const supportsRandom = selectedModel?.supportsRandom ?? false;
+  const supportsDurationFactor = selectedModel?.supportsDurationFactor ?? false;
+  const supportsInstruct = selectedModel?.supportsInstruct ?? false;
+  const supportsStylePrefix = selectedModel?.supportsStylePrefix ?? false;
   const languageCodes = selectedModel?.languages.length ? selectedModel.languages : FALLBACK_LANGUAGES;
   const languages = supportsLanguage
     ? [
@@ -109,6 +168,17 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
     if (!allowed.has(language)) setLanguage("auto");
   }, [languageCodes, language, supportsLanguage]);
 
+  // Drop an emotion mode the newly selected model does not advertise.
+  useEffect(() => {
+    if (emoMode === "text" && !supportsEmoText) setEmoMode("script");
+    if (emoMode === "vector" && !supportsEmoVector) setEmoMode("script");
+  }, [supportsEmoText, supportsEmoVector, emoMode]);
+
+  // Clear family-only cues when switching to a model that does not take them.
+  useEffect(() => {
+    if (!supportsStylePrefix) setStylePrefix("");
+  }, [supportsStylePrefix]);
+
   const depOk = status?.dependency.state === "ok";
   const asrOk = Boolean(status?.models.asr.installed);
   const cloneOk = Boolean(selectedModel?.installed);
@@ -118,12 +188,70 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
   const referenceOverLimit = referenceChars > MAX_REFERENCE_TEXT;
   const referenceTextOk = !requiresReferenceText || referenceText.trim().length > 0;
   const serveBlocked = Boolean(status?.serveRunning);
+
+  const emoTextChars = Array.from(emoText).length;
+  const emoTextOverLimit = emoTextChars > MAX_EMO_TEXT;
+  const stylePrefixChars = Array.from(stylePrefix).length;
+  const stylePrefixOverLimit = stylePrefixChars > MAX_STYLE_PREFIX;
+
+  // CosyVoice3 quick presets: dialect is single-choice, style tags are toggleable.
+  // Nonverbal tags go into the target text at the caret.
+  const insertInlineTag = (snippet: string) => {
+    const el = textRef.current;
+    if (!el) {
+      setText((prev) => prev + snippet);
+      return;
+    }
+    const start = el.selectionStart ?? text.length;
+    const end = el.selectionEnd ?? text.length;
+    setText(text.slice(0, start) + snippet + text.slice(end));
+    requestAnimationFrame(() => {
+      el.focus();
+      const pos = start + snippet.length;
+      el.setSelectionRange(pos, pos);
+    });
+  };
+  const insertPairedTag = (open: string, close: string) => {
+    const el = textRef.current;
+    const placeholder = "…";
+    if (!el) {
+      setText((prev) => prev + open + placeholder + close);
+      return;
+    }
+    const start = el.selectionStart ?? text.length;
+    const end = el.selectionEnd ?? text.length;
+    const snippet = open + placeholder + close;
+    setText(text.slice(0, start) + snippet + text.slice(end));
+    requestAnimationFrame(() => {
+      el.focus();
+      const innerStart = start + open.length;
+      el.setSelectionRange(innerStart, innerStart + placeholder.length);
+    });
+  };
+
+  // Emotion payload: modes are mutually exclusive, so only the active source
+  // is emitted.  ``use_emo_text`` is set when a description is provided.
+  const emoTextValue = emoMode === "text" ? emoText.trim() : "";
+  const emoVectorValue =
+    emoMode === "vector" ? emoVector.map((value) => Number(value.toFixed(2))) : null;
+  const emoAlphaValue =
+    supportsEmoAlpha && emoAlpha != null
+      ? Math.min(1, Math.max(0, emoAlpha))
+      : null;
+  const durationFactorValue =
+    supportsDurationFactor && durationFactor != null
+      ? Math.min(2, Math.max(0.5, durationFactor))
+      : null;
+
+  const emotionOk = !emoTextOverLimit;
   const canSubmit =
     depOk &&
     cloneOk &&
     referencePath.trim().length > 0 &&
     text.trim().length > 0 &&
     referenceTextOk &&
+    emotionOk &&
+    !stylePrefixOverLimit &&
     !overLimit &&
     !referenceOverLimit &&
     !serveBlocked;
@@ -141,6 +269,13 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
         title: "音色克隆",
         model,
         referenceText: referenceText.trim(),
+        emoText: emoTextValue,
+        emoVector: emoVectorValue,
+        emoAlpha: emoAlphaValue,
+        useRandom: supportsRandom && useRandom,
+        durationFactor: durationFactorValue,
+        instruct: "",
+        stylePrefix: supportsStylePrefix ? stylePrefix.trim() : "",
       }),
     onSuccess: (result) => {
       setJobId(result.job.id);
@@ -352,6 +487,7 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
               <label className="field">
                 <span className="field-label">目标文本</span>
                 <textarea
+                  ref={textRef}
                   className="input textarea"
                   rows={8}
                   value={text}
@@ -396,6 +532,207 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
                   </span>
                 </label>
               </div>
+
+              {supportsEmotion && (
+                <div className="emotion-block">
+                  <div className="field-head">
+                    <span className="field-label">
+                      <Heart size={14} /> 情感控制（可选）
+                    </span>
+                  </div>
+
+                  <div className="emotion-mode-row">
+                    {(
+                      [
+                        { value: "script", label: "脚本情绪", available: true },
+                        { value: "text", label: "情感描述", available: supportsEmoText },
+                        { value: "vector", label: "八维向量", available: supportsEmoVector },
+                      ] as { value: EmoMode; label: string; available: boolean }[]
+                    )
+                      .filter((option) => option.available)
+                      .map((option) => (
+                        <label key={option.value} className="emotion-mode">
+                          <input
+                            type="radio"
+                            name="emo-mode"
+                            value={option.value}
+                            checked={emoMode === option.value}
+                            onChange={() => setEmoMode(option.value)}
+                          />
+                          <span>{option.label}</span>
+                        </label>
+                      ))}
+                  </div>
+
+                  {emoMode === "text" && (
+                    <label className="field">
+                      <span className="field-label">情感描述</span>
+                      <textarea
+                        className="input textarea"
+                        rows={2}
+                        value={emoText}
+                        onChange={(event) => setEmoText(event.target.value)}
+                        placeholder="用一句话描述情绪，如“又惊又怕、激动得发抖”"
+                      />
+                      <span className={`field-hint ${emoTextOverLimit ? "warn-text" : ""}`}>
+                        {emoTextChars} / {MAX_EMO_TEXT} 字；与朗读脚本分离，单独控制情绪。
+                        {emoTextOverLimit ? "，已超出上限" : ""}
+                      </span>
+                    </label>
+                  )}
+
+                  {emoMode === "vector" && (
+                    <div className="emotion-vector">
+                      {EMO_DIMENSIONS.map((dim, index) => (
+                        <div className="emotion-vector-item" key={dim.key}>
+                          <div className="field-head">
+                            <span className="field-label">{dim.label}</span>
+                            <span className="mono small">{emoVector[index].toFixed(2)}</span>
+                          </div>
+                          <input
+                            className="refmod-range"
+                            type="range"
+                            min={0}
+                            max={1}
+                            step={0.05}
+                            value={emoVector[index]}
+                            onChange={(event) =>
+                              setEmoVector((prev) =>
+                                prev.map((value, i) =>
+                                  i === index ? Number(event.target.value) : value,
+                                ),
+                              )
+                            }
+                            aria-label={dim.label}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {(supportsEmoAlpha || supportsRandom || supportsDurationFactor) && (
+                    <div className="audio-form-row">
+                      {supportsEmoAlpha && (
+                        <label className="field">
+                          <div className="field-head">
+                            <span className="field-label">情感强度（emo_alpha）</span>
+                            <span className="mono small">{(emoAlpha ?? 1).toFixed(2)}</span>
+                          </div>
+                          <input
+                            className="refmod-range"
+                            type="range"
+                            min={0}
+                            max={1}
+                            step={0.05}
+                            value={emoAlpha ?? 1}
+                            onChange={(event) => setEmoAlpha(Number(event.target.value))}
+                            aria-label="情感强度 emo_alpha"
+                          />
+                          <span className="field-hint">
+                            0.0–1.0；配情感描述时调低更自然。
+                          </span>
+                        </label>
+                      )}
+                      {supportsDurationFactor && (
+                        <label className="field">
+                          <div className="field-head">
+                            <span className="field-label">语速（duration_factor）</span>
+                            <span className="mono small">{(durationFactor ?? 1).toFixed(2)}</span>
+                          </div>
+                          <input
+                            className="refmod-range"
+                            type="range"
+                            min={0.5}
+                            max={2}
+                            step={0.05}
+                            value={durationFactor ?? 1}
+                            onChange={(event) => setDurationFactor(Number(event.target.value))}
+                            aria-label="语速 duration_factor"
+                          />
+                          <span className="field-hint">
+                            0.5–2.0；大于 1 放慢，小于 1 加快。
+                          </span>
+                        </label>
+                      )}
+                    </div>
+                  )}
+
+                  {supportsRandom && (
+                    <Switch
+                      label="随机情绪（use_random）"
+                      description="注入情绪随机性，开启后会略微降低克隆还原度。"
+                      checked={useRandom}
+                      onCheckedChange={setUseRandom}
+                    />
+                  )}
+                </div>
+              )}
+
+              {supportsInstruct && (
+                <div className="emotion-block">
+                  <div className="field-head">
+                    <span className="field-label">
+                      <Sparkles size={14} /> 标签（可选）
+                    </span>
+                  </div>
+                  <div className="instruct-group">
+                    <span className="field-label">强调 / 笑声标签（插入目标文本）</span>
+                    <div className="instruct-chip-row">
+                      {PAIRED_TAG_OPTIONS.map((option) => (
+                        <button
+                          key={option.key}
+                          type="button"
+                          className="instruct-chip"
+                          onClick={() => insertPairedTag(option.open, option.close)}
+                        >
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="instruct-group">
+                    <span className="field-label">声音标记（插入目标文本）</span>
+                    <div className="instruct-chip-row">
+                      {INLINE_TAG_OPTIONS.map((option) => (
+                        <button
+                          key={option.key}
+                          type="button"
+                          className="instruct-chip"
+                          onClick={() => insertInlineTag(option.snippet)}
+                        >
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <span className="field-hint">
+                    正文仅支持官方标签：强调 <code>&lt;strong&gt;…&lt;/strong&gt;</code>、笑声 <code>&lt;laughter&gt;…&lt;/laughter&gt;</code>、呼吸 <code>[breath]</code>、急促喘息 <code>[quick_breath]</code>、叹息 <code>[sigh]</code>。
+                  </span>
+                </div>
+              )}
+
+              {supportsStylePrefix && (
+                <div className="emotion-block">
+                  <div className="field-head">
+                    <span className="field-label">
+                      <Sparkles size={14} /> 风格描述（可选）
+                    </span>
+                  </div>
+                  <label className="field">
+                    <span className="field-label">风格前缀</span>
+                    <Input
+                      value={stylePrefix}
+                      onChange={(event) => setStylePrefix(event.target.value)}
+                      placeholder="如：沉稳的新闻播报员，语速平稳、吐字清晰"
+                    />
+                    <span className={`field-hint ${stylePrefixOverLimit ? "warn-text" : ""}`}>
+                      风格描述会作为括号前缀拼到朗读文本开头；无需另填语速或强度参数。
+                      {" "}
+                      {stylePrefixChars} / {MAX_STYLE_PREFIX} 字{stylePrefixOverLimit ? "，已超出上限" : ""}
+                    </span>
+                  </label>
+                </div>
+              )}
             </CardBody>
           </Card>
 

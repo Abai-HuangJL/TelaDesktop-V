@@ -196,6 +196,16 @@ class AudioClonePayload(BaseModel):
     # Optional transcript of the reference recording (F5-TTS / Qwen3 TTS /
     # CosyVoice3 use it; other families ignore the flag).
     referenceText: str = ""
+    # Text-driven emotion control (IndexTTS2).  ``emoText`` and ``emoVector``
+    # are mutually exclusive in the UI; whichever is non-empty is sent.
+    emoText: str = ""
+    emoVector: list[float] | None = None
+    emoAlpha: float | None = None
+    useRandom: bool = False
+    durationFactor: float | None = None
+    # CosyVoice3 natural-language instruction; VoxCPM2 style prefix.
+    instruct: str = ""
+    stylePrefix: str = ""
 
 
 class AudioSavePayload(BaseModel):
@@ -2395,6 +2405,13 @@ def create_app(ctx: AppContext) -> FastAPI:
                 seed=payload.seed,
                 model=payload.model,
                 reference_text=payload.referenceText,
+                emo_text=payload.emoText,
+                emo_vector=payload.emoVector,
+                emo_alpha=payload.emoAlpha,
+                use_random=payload.useRandom,
+                duration_factor=payload.durationFactor,
+                instruct=payload.instruct,
+                style_prefix=payload.stylePrefix,
             )
         )
         return {"job": job}

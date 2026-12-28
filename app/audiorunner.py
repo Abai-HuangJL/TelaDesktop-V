@@ -35,9 +35,15 @@ from .audio import (
     source_has_audio,
     srt_from_words_file,
     validate_clone_text,
+    validate_duration_factor,
+    validate_emo_alpha,
+    validate_emo_text,
+    validate_emo_vector,
+    validate_instruct,
     validate_reference,
     validate_reference_text,
     validate_source,
+    validate_style_prefix,
     write_srt,
     CLONE_LANGUAGES,
     ASR_LANGUAGES,
@@ -227,11 +233,24 @@ class AudioRunner:
         seed: int | None = None,
         model: str = "",
         reference_text: str = "",
+        emo_text: str = "",
+        emo_vector: list[float] | None = None,
+        emo_alpha: float | None = None,
+        use_random: bool = False,
+        duration_factor: float | None = None,
+        instruct: str = "",
+        style_prefix: str = "",
     ) -> dict[str, Any]:
         try:
             reference = validate_reference(reference_path)
             value = validate_clone_text(text)
             reference_value = validate_reference_text(reference_text)
+            emo_text_value = validate_emo_text(emo_text)
+            emo_vector_value = validate_emo_vector(emo_vector)
+            emo_alpha_value = validate_emo_alpha(emo_alpha)
+            duration_factor_value = validate_duration_factor(duration_factor)
+            instruct_value = validate_instruct(instruct)
+            style_prefix_value = validate_style_prefix(style_prefix)
             if not self._ffmpeg():
                 raise AudioError("需要 FFmpeg 来规范化参考音色", "AUDIO_FFMPEG_MISSING")
             dep, models = self._preflight("clone", model=model)
@@ -275,6 +294,13 @@ class AudioRunner:
                         list(clone.request_options) if clone.request_options is not None else None
                     ),
                     "backend": str(dep.extra.get("backend") or "cpu").lower(),
+                    "emoText": emo_text_value,
+                    "emoVector": emo_vector_value,
+                    "emoAlpha": emo_alpha_value,
+                    "useRandom": bool(use_random),
+                    "durationFactor": duration_factor_value,
+                    "instruct": instruct_value,
+                    "stylePrefix": style_prefix_value,
                 },
                 title=title or "音色克隆",
                 dep=dep,
@@ -352,6 +378,13 @@ class AudioRunner:
                     request_options=spec.get("requestOptions"),
                     reference_text=str(spec.get("referenceText") or ""),
                     reference_duration_s=spec.get("referenceDurationS"),
+                    emo_text=str(spec.get("emoText") or ""),
+                    emo_vector=spec.get("emoVector"),
+                    emo_alpha=spec.get("emoAlpha"),
+                    use_random=bool(spec.get("useRandom")),
+                    duration_factor=spec.get("durationFactor"),
+                    instruct=str(spec.get("instruct") or ""),
+                    style_prefix=str(spec.get("stylePrefix") or ""),
                 )
         except AudioError as exc:
             remove_tree_safe(work_dir)
@@ -431,6 +464,13 @@ class AudioRunner:
                 seed=spec.get("seed"),
                 model=str(spec.get("cloneModel") or ""),
                 reference_text=str(spec.get("referenceText") or ""),
+                emo_text=str(spec.get("emoText") or ""),
+                emo_vector=spec.get("emoVector"),
+                emo_alpha=spec.get("emoAlpha"),
+                use_random=bool(spec.get("useRandom")),
+                duration_factor=spec.get("durationFactor"),
+                instruct=str(spec.get("instruct") or ""),
+                style_prefix=str(spec.get("stylePrefix") or ""),
             )
         raise JobError("不是可执行的音频 Spec", "JOB_SPEC_MISSING")
 
@@ -628,6 +668,13 @@ class AudioRunner:
             "seed": spec.get("seed"),
             "model": spec.get("model"),
             "backend": spec.get("backend") or "cpu",
+            "emoText": spec.get("emoText") or "",
+            "emoVector": spec.get("emoVector"),
+            "emoAlpha": spec.get("emoAlpha"),
+            "useRandom": bool(spec.get("useRandom")),
+            "durationFactor": spec.get("durationFactor"),
+            "instruct": spec.get("instruct") or "",
+            "stylePrefix": spec.get("stylePrefix") or "",
         }
         meta_path = work_dir / "meta.json"
         atomic_write_json(meta_path, meta)

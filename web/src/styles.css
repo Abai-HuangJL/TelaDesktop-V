@@ -9121,6 +9121,79 @@ html[data-reduce-motion="true"] *::after {
   gap: 12px;
 }
 
+.emotion-block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.emotion-mode-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.emotion-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.instruct-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.instruct-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.instruct-chip {
+  padding: 4px 12px;
+  font-size: 13px;
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--text-soft);
+  cursor: pointer;
+}
+
+.instruct-chip:hover:not(:disabled) {
+  border-color: var(--accent-border);
+  color: var(--accent-strong);
+}
+
+.instruct-chip.is-active {
+  background: var(--accent-dim);
+  border-color: var(--accent-border);
+  color: var(--accent-strong);
+}
+
+.emotion-vector {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+}
+
+.emotion-vector-item {
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .emotion-vector {
+    grid-template-columns: 1fr;
+  }
+}
+
 .audio-model-list {
   display: flex;
   flex-direction: column;
