@@ -18,7 +18,7 @@ from . import netutil, paths
 from .config import SettingsStore
 from .deps import DependencyManager, DependencyError
 from .events import EventBus
-from .llm_common import ChatResult, LlmError
+from .llm_common import ChatResult, LlmError, read_chat_stream
 from .util import CREATE_NO_WINDOW, tail_text
 from .winjob import JobObject
 
@@ -321,6 +321,7 @@ class LlamaServer:
         timeout: float = 300,
         cancel: Any | None = None,
         enable_thinking: bool | None = None,
+        on_delta: Any | None = None,
     ) -> ChatResult:
         self.ensure_ready(timeout)
         with self._lock:
@@ -352,7 +353,10 @@ class LlamaServer:
             request_body["chat_template_kwargs"] = {
                 "enable_thinking": thinking if attempt == 0 else False
             }
-            data = self._post_chat(port, token, request_body, timeout, cancel)
+            if on_delta is not None:
+                data = self._post_chat_stream(port, token, request_body, timeout, cancel, on_delta)
+            else:
+                data = self._post_chat(port, token, request_body, timeout, cancel)
             try:
                 choice = (data.get("choices") or [])[0]
                 message = choice.get("message") or {}
@@ -441,6 +445,52 @@ class LlamaServer:
         if not isinstance(data, dict):
             raise LlmError("LLM_BAD_RESPONSE", "本地模型返回格式异常", type(data).__name__)
         return data
+
+    def _post_chat_stream(
+        self,
+        port: int,
+        token: str,
+        body: dict[str, Any],
+        timeout: float,
+        cancel: Any | None,
+        on_delta: Any,
+    ) -> dict[str, Any]:
+        """Stream one chat completion and return a non-streaming-shaped reply."""
+        request_body = {**body, "stream": True}
+        try:
+            with netutil.local_http_client(timeout=timeout) as client:
+                with client.stream(
+                    "POST",
+                    f"http://127.0.0.1:{port}/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {token}"},
+                    json=request_body,
+                ) as response:
+                    if response.status_code == 401:
+                        raise LlmError("LLM_AUTH_FAILED", "本地 llama-server 拒绝了请求")
+                    if response.status_code != 200:
+                        raise LlmError(
+                            "LLM_BAD_RESPONSE",
+                            f"本地模型返回 HTTP {response.status_code}",
+                            (response.text or "")[:400],
+                        )
+                    parsed = read_chat_stream(response.iter_lines(), on_delta=on_delta, cancel=cancel)
+        except LlmError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise LlmError("LLM_OFFLINE", "无法连接本地 llama-server", str(exc)) from exc
+        return {
+            "model": parsed.get("model") or "tela-prompt",
+            "choices": [
+                {
+                    "message": {
+                        "content": parsed.get("content") or "",
+                        "reasoning_content": parsed.get("reasoning") or "",
+                    },
+                    "finish_reason": parsed.get("finish_reason") or "",
+                }
+            ],
+            "usage": parsed.get("usage") or {},
+        }
 
     def shutdown(self) -> None:
         try:

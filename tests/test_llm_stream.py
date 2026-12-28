@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from app.config import SettingsStore
+from app.events import EventBus
+from app.llm_common import ChatResult, read_chat_stream
+from app.prompts import PromptService
+
+
+class StreamingCloud:
+    def __init__(self, content: str, reasoning: str = "") -> None:
+        self.content = content
+        self.reasoning = reasoning
+        self.calls: list[dict[str, Any]] = []
+
+    def configured(self) -> bool:
+        return True
+
+    def chat(self, messages, **kwargs) -> ChatResult:
+        self.calls.append({"messages": messages, **kwargs})
+        on_delta = kwargs.get("on_delta")
+        if on_delta is not None:
+            if self.reasoning:
+                on_delta({"kind": "reasoning", "text": self.reasoning})
+            for start in range(0, len(self.content), 80):
+                on_delta({"kind": "content", "text": self.content[start : start + 80]})
+        return ChatResult(self.content, "m", "stop", 1, {})
+
+
+def _outline() -> str:
+    return json.dumps(
+        {
+            "logline": "一句话",
+            "episodes": [
+                {"index": 1, "function": "钩子", "opening3s": "开场", "hooks": [], "paywall": "", "endState": "", "synopsis": ""}
+            ],
+            "spaceProposal": {"furniture": [], "positions": [], "directions": [], "doors": []},
+        },
+        ensure_ascii=False,
+    )
+
+
+def test_read_chat_stream_assembles_reasoning_content_and_fallback() -> None:
+    events: list[dict[str, str]] = []
+    lines = [
+        'data: {"model":"m","choices":[{"delta":{"reasoning_content":"先想"}}]}',
+        ": keep-alive",
+        'data: {"choices":[{"delta":{"content":"{\\"logline\\":"}}]}',
+        'data: {"choices":[{"delta":{"content":"\\"一句话\\"}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":4}}',
+        "data: [DONE]",
+    ]
+    parsed = read_chat_stream(lines, on_delta=events.append)
+    assert parsed["reasoning"] == "先想"
+    assert parsed["content"] == '{"logline":"一句话"}'
+    assert parsed["finish_reason"] == "stop"
+    assert parsed["model"] == "m"
+    assert parsed["usage"]["completion_tokens"] == 4
+    assert [item["kind"] for item in events] == ["reasoning", "content", "content"]
+
+    # A server that ignores ``stream: true`` returns one JSON body.
+    fallback = read_chat_stream(['{"choices":[{"message":{"content":"plain"}}]}'])
+    assert fallback["content"] == "plain"
+
+
+def test_outline_streams_phase_reasoning_content_and_done(tmp_path: Path) -> None:
+    settings = SettingsStore(tmp_path / "config" / "settings.json")
+    settings.update(
+        {
+            "promptAssistant": {
+                "provider": "cloud",
+                "cloud": {"baseUrl": "https://example/v1", "model": "m", "maxTokens": 4096, "timeoutS": 180},
+            }
+        }
+    )
+    bus = EventBus()
+    cloud = StreamingCloud(_outline(), reasoning="先定钩子，再排集。")
+    service = PromptService(settings, _Secrets(), bus, cloud=cloud, local=None, cache_dir=tmp_path / "cache")
+    result = service.generate_director_stage(
+        {"stage": "outline", "project": {"id": "dr-1", "title": "凶宅", "g0": {"aspect": "9:16"}}}
+    )
+    assert result["data"]["logline"] == "一句话"
+    events = [event.data for event in bus.history() if event.type == "director.stream"]
+    kinds = [event["kind"] for event in events]
+    assert kinds[:2] == ["start", "phase"]
+    assert "reasoning" in kinds and "content" in kinds
+    assert kinds[-1] == "done"
+    reasoning = "".join(event.get("text", "") for event in events if event["kind"] == "reasoning")
+    content = "".join(event.get("text", "") for event in events if event["kind"] == "content")
+    assert reasoning == "先定钩子，再排集。"
+    assert "logline" in content
+    assert all(event["projectId"] == "dr-1" and event["stage"] == "outline" for event in events)
+    assert events[-1]["message"] == "大纲生成完成"
+
+
+class _Secrets:
+    def llm_api_key(self) -> str:
+        return "sk-test"

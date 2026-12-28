@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, CheckCircle2, FileDown, Play, RefreshCw, Square } from "lucide-react";
 import { api, ApiError } from "../lib/api";
@@ -18,6 +18,7 @@ import {
   Switch,
   usePageMeta,
 } from "../components/ui";
+import { useDirectorStream } from "../stores/director";
 import { toast } from "../stores/toasts";
 
 const STAGE_KEYS = ["g0", "outline", "script", "assets", "shots", "compile", "render"] as const;
@@ -82,6 +83,8 @@ export function DirectorPage({
   const optionsQuery = useQuery({ queryKey: ["director-options"], queryFn: () => api.directorOptions() });
   const project = projectQuery.data?.project;
   const options = optionsQuery.data;
+  const stream = useDirectorStream();
+  const streamHere = stream.projectId === projectId && stream.stage === "outline";
 
   const act = useMutation({
     mutationFn: (fn: () => Promise<unknown>) => fn(),
@@ -94,6 +97,7 @@ export function DirectorPage({
 
   const [anchorName, setAnchorName] = useState("");
   const [anchorPrompt, setAnchorPrompt] = useState("");
+  const [outlineThinking, setOutlineThinking] = useState(false);
   const [edit, setEdit] = useState<Record<string, { seed: string; prompt: string }>>({});
 
   useEffect(() => {
@@ -149,6 +153,13 @@ export function DirectorPage({
   const saveG0 = (patch: Record<string, unknown>) => call(() => api.directorPatch(projectId, patch));
   const confirm = (name: StageKey) => call(() => api.directorConfirm(projectId, name));
   const reopen = (name: StageKey) => call(() => api.directorReopen(projectId, name));
+  const generateOutline = () => {
+    useDirectorStream.getState().begin(projectId, "outline");
+    act.mutate(() => api.directorStage(projectId, "outline", { thinking: outlineThinking }), {
+      onSuccess: () => useDirectorStream.getState().finish(),
+      onError: (error) => useDirectorStream.getState().finish(errorText(error)),
+    });
+  };
 
   return (
     <div className="page">
@@ -161,21 +172,43 @@ export function DirectorPage({
           <Badge>{project.entry === "idea" ? "链 1 · 一句话创意" : "链 2 · 已有剧本"}</Badge>
           {running && <Spinner size={14} />}
         </div>
-        <p className="muted small">阶段：{STAGE_LABELS[stage]}</p>
+        <p className="muted small">
+          当前阶段：{STAGE_LABELS[stage]} · 共 {STAGE_KEYS.length} 步
+        </p>
       </header>
 
-      <nav className="row gap-2" aria-label="阶段">
-        {STAGE_KEYS.map((name) => (
-          <Button
-            key={name}
-            variant={stage === name ? "primary" : "ghost"}
-            size="sm"
-            onClick={() => setStage(name)}
-          >
-            {STAGE_LABELS[name]}
-            <Badge tone={statusTone(stages[name] || "idle")}>{STATUS_LABEL[stages[name] || "idle"] || stages[name]}</Badge>
-          </Button>
-        ))}
+      <nav aria-label="导演流程">
+        <ol className="director-steps">
+          {STAGE_KEYS.map((name, index) => {
+            const status = stages[name] || "idle";
+            const complete = status === "confirmed" || status === "done";
+            return (
+              <li
+                key={name}
+                className={`director-step ${stage === name ? "is-current" : ""} ${complete ? "is-complete" : ""}`}
+              >
+                <button
+                  type="button"
+                  className="director-step-button"
+                  aria-current={stage === name ? "step" : undefined}
+                  aria-label={`${STAGE_LABELS[name]}（${STATUS_LABEL[status] || status}）`}
+                  onClick={() => setStage(name)}
+                >
+                  <span className="director-step-index" aria-hidden>
+                    {complete ? "✓" : index + 1}
+                  </span>
+                  <span className="director-step-body">
+                    <span className="director-step-label">{STAGE_LABELS[name]}</span>
+                    <span className={`director-step-status tone-${statusTone(status)}`}>
+                      <span className="director-step-dot" aria-hidden />
+                      {STATUS_LABEL[status] || status}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ol>
       </nav>
 
       {stage === "g0" && (
@@ -282,17 +315,88 @@ export function DirectorPage({
         <Card>
           <CardBody>
             <h2>大纲</h2>
+            {streamHere && stream.status !== "idle" && (
+              <section
+                className={`director-stream is-${stream.status}`}
+                aria-live="polite"
+                aria-busy={stream.status === "streaming"}
+              >
+                <header className="director-stream-head">
+                  <div className="row gap-2">
+                    {stream.status === "streaming" ? (
+                      <Spinner size={14} />
+                    ) : (
+                      <span className={`director-stream-dot is-${stream.status}`} aria-hidden />
+                    )}
+                    <strong>
+                      {stream.status === "streaming"
+                        ? "正在生成大纲"
+                        : stream.status === "done"
+                          ? "大纲已生成"
+                          : stream.status === "failed"
+                            ? "大纲生成失败"
+                            : "大纲"}
+                    </strong>
+                    {stream.elapsedMs > 0 && (
+                      <span className="muted small tabular">{Math.round(stream.elapsedMs / 100) / 10} s</span>
+                    )}
+                  </div>
+                  {stream.phase && (
+                    <span className="muted small" role="status">
+                      {stream.phase}
+                    </span>
+                  )}
+                </header>
+                <div className="director-stream-grid">
+                  <div className="director-stream-pane">
+                    <div className="director-stream-pane-head">
+                      <strong>思考过程</strong>
+                      <span className="muted small">{stream.thinking ? "模型推理" : "阶段进度"}</span>
+                    </div>
+                    <StreamText
+                      text={stream.thinking || stream.phases.join("\n") || stream.phase}
+                      placeholder="等待模型推理或阶段进度…"
+                    />
+                  </div>
+                  <div className="director-stream-pane">
+                    <div className="director-stream-pane-head">
+                      <strong>生成结果</strong>
+                      <span className="muted small">实时输出</span>
+                    </div>
+                    <StreamText
+                      text={stream.content}
+                      placeholder={stream.status === "streaming" ? "等待模型输出大纲 JSON…" : "暂无输出"}
+                    />
+                  </div>
+                </div>
+                {stream.status === "failed" && (
+                  <InlineAlert tone="danger" title="生成失败">
+                    {stream.error || "模型没有返回可用的大纲。"} 可修改输入或点击「生成大纲」重试。
+                  </InlineAlert>
+                )}
+              </section>
+            )}
             {project.outline ? (
               <pre className="cmd-block">{JSON.stringify(project.outline, null, 2)}</pre>
             ) : (
               <EmptyState title="还没有大纲" description="点击「生成大纲」调用现有提示词助手。" />
             )}
+            <div className="director-outline-option">
+              <Switch
+                checked={outlineThinking}
+                onCheckedChange={setOutlineThinking}
+                label="深入思考（先输出推理过程，耗时更长）"
+              />
+              <span className="muted small">
+                关闭时「思考过程」只显示阶段进度；开启后由模型流式输出推理，再给出结果。
+              </span>
+            </div>
             <div className="row gap-2">
               <Button
                 variant="primary"
                 loading={act.isPending}
                 disabled={!canStage("outline")}
-                onClick={() => call(() => api.directorStage(projectId, "outline"))}
+                onClick={generateOutline}
               >
                 生成大纲
               </Button>
@@ -654,6 +758,19 @@ export function DirectorPage({
         </Card>
       )}
     </div>
+  );
+}
+
+function StreamText({ text, placeholder }: { text: string; placeholder: string }) {
+  const ref = useRef<HTMLPreElement>(null);
+  useEffect(() => {
+    const node = ref.current;
+    if (node) node.scrollTop = node.scrollHeight;
+  }, [text]);
+  return (
+    <pre ref={ref} className={`director-stream-text ${text ? "" : "is-empty"}`}>
+      {text || placeholder}
+    </pre>
   );
 }
 

@@ -379,17 +379,44 @@ class PromptService:
         self._active_id = request_id
         self._cancel = threading.Event()
         started = time.perf_counter()
+        streaming = stage == "outline"
+        if streaming:
+            self._director_stream(payload, stage, request_id, "start", started=started)
         try:
             config = self.settings.section("promptAssistant")
             provider = str(config.get("provider") or "off")
             self._require_provider(config, provider, render_busy)
             if stage == "compile":
-                return self._run_director_compile(
+                result = self._run_director_compile(
                     request_id, payload, config, provider, started, settings_section or {}
                 )
-            return self._run_director_json(
-                request_id, stage, payload, config, provider, started, settings_section or {}
-            )
+            else:
+                result = self._run_director_json(
+                    request_id, stage, payload, config, provider, started, settings_section or {}
+                )
+            if streaming:
+                self._director_stream(
+                    payload,
+                    stage,
+                    request_id,
+                    "done",
+                    message="大纲生成完成",
+                    meta=result.get("meta") if isinstance(result, dict) else None,
+                    started=started,
+                )
+            return result
+        except Exception as exc:
+            if streaming:
+                self._director_stream(
+                    payload,
+                    stage,
+                    request_id,
+                    "error",
+                    message=str(getattr(exc, "message", "") or exc),
+                    detail=str(getattr(exc, "detail", "") or ""),
+                    started=started,
+                )
+            raise
         finally:
             self._active_id = ""
             self._lock.release()
@@ -414,11 +441,50 @@ class PromptService:
             )
         return min(LOCAL_MAX_TOKENS, available)
 
+    def _director_stream(
+        self,
+        payload: dict[str, Any],
+        stage: str,
+        request_id: str,
+        kind: str,
+        *,
+        text: str = "",
+        message: str = "",
+        detail: str = "",
+        meta: dict[str, Any] | None = None,
+        started: float | None = None,
+    ) -> None:
+        """Publish one live outline token/phase over the ``director.stream`` SSE event."""
+        project = payload.get("project") if isinstance(payload.get("project"), dict) else {}
+        project_id = str(project.get("id") or payload.get("projectId") or "")
+        if not project_id:
+            return
+        event: dict[str, Any] = {
+            "projectId": project_id,
+            "stage": stage,
+            "requestId": request_id,
+            "kind": kind,
+        }
+        if text:
+            event["text"] = text
+        if message:
+            event["message"] = message
+        if detail:
+            event["detail"] = detail
+        if meta:
+            event["meta"] = meta
+        if started is not None:
+            event["elapsedMs"] = int((time.perf_counter() - started) * 1000)
+        self.bus.publish("director.stream", event)
+
     def _director_stage_chat(
         self,
         provider: str,
         messages: list[dict[str, Any]],
         config: dict[str, Any],
+        *,
+        on_delta: Callable[[dict[str, str]], None] | None = None,
+        enable_thinking: bool | None = None,
     ) -> ChatResult:
         """One director stage call, reusing the configured provider."""
         cloud = config.get("cloud") or {}
@@ -432,6 +498,7 @@ class PromptService:
                 max_tokens=min(32768, max(8192, base)),
                 temperature=0.5,
                 timeout=max(300.0, float(cloud.get("timeoutS") or 180)),
+                on_delta=on_delta,
             )
         if self.local is None:
             raise LlmError("LLM_NOT_INSTALLED", "未配置本地 llama.cpp")
@@ -443,6 +510,8 @@ class PromptService:
             max_tokens=self._stage_local_tokens(messages, config.get("local") or {}),
             temperature=0.4,
             timeout=600.0,
+            on_delta=on_delta,
+            enable_thinking=enable_thinking,
         )
 
     def _run_director_json(
@@ -458,13 +527,57 @@ class PromptService:
         from . import director_prompt
 
         messages = director_prompt.build_stage_messages(stage, payload)
+        streaming = stage == "outline"
         best: tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], ChatResult] | None = None
         defects: list[dict[str, Any]] = []
         attempts = 0
         for attempt in range(3):
             attempts = attempt + 1
             self._phase(request_id, "generating", f"生成{stage}…", started)
-            result = self._director_stage_chat(provider, messages, config)
+            on_delta: Callable[[dict[str, str]], None] | None = None
+            buffers: dict[str, str] = {"reasoning": "", "content": ""}
+            last_flush = [time.perf_counter()]
+
+            def flush(kind: str) -> None:
+                text = buffers.get(kind) or ""
+                if not text:
+                    return
+                buffers[kind] = ""
+                self._director_stream(payload, stage, request_id, kind, text=text, started=started)
+
+            def stream_delta(delta: dict[str, str]) -> None:
+                kind = str(delta.get("kind") or "content")
+                if kind not in buffers:
+                    kind = "content"
+                buffers[kind] += str(delta.get("text") or "")
+                now = time.perf_counter()
+                if len(buffers[kind]) >= 120 or now - last_flush[0] >= 0.2:
+                    last_flush[0] = now
+                    flush(kind)
+
+            if streaming:
+                self._director_stream(
+                    payload,
+                    stage,
+                    request_id,
+                    "phase",
+                    message=f"第 {attempts} 次生成大纲…",
+                    started=started,
+                )
+                on_delta = stream_delta
+            result = self._director_stage_chat(
+                provider,
+                messages,
+                config,
+                on_delta=on_delta,
+                # Only when the user opts into "deep thinking": local reasoning
+                # models can spend minutes and tens of thousands of tokens in
+                # chain-of-thought, which is not a safe default for outline.
+                enable_thinking=True if (streaming and bool(payload.get("thinking"))) else None,
+            )
+            if streaming:
+                flush("reasoning")
+                flush("content")
             try:
                 data, defects, warnings = director_prompt.parse_stage(stage, result.content, payload)
             except director_prompt.StageParseError as exc:
@@ -473,6 +586,15 @@ class PromptService:
                 best = (data, defects, warnings, result)
             if data is not None and not defects:
                 break
+            if streaming:
+                self._director_stream(
+                    payload,
+                    stage,
+                    request_id,
+                    "phase",
+                    message=f"产物有 {len(defects) or 1} 个问题，正在修复（{attempts}/3）…",
+                    started=started,
+                )
             messages = [
                 *messages,
                 {"role": "assistant", "content": result.content},
@@ -1363,6 +1485,8 @@ class PromptService:
         max_tokens: int | None = None,
         temperature: float | None = None,
         timeout: float | None = None,
+        on_delta: Callable[[dict[str, str]], None] | None = None,
+        enable_thinking: bool | None = None,
     ) -> ChatResult:
         cloud = config.get("cloud") or {}
         local = config.get("local") or {}
@@ -1373,6 +1497,7 @@ class PromptService:
                 max_tokens=cloud.get("maxTokens", 4096) if max_tokens is None else max_tokens,
                 timeout=cloud.get("timeoutS", 180) if timeout is None else timeout,
                 cancel=self._cancel,
+                on_delta=on_delta,
             )
         if self.local is None:
             raise LlmError("LLM_NOT_INSTALLED", "未配置本地 llama.cpp")
@@ -1382,6 +1507,8 @@ class PromptService:
             max_tokens=self._local_max_tokens(messages, local) if max_tokens is None else max_tokens,
             timeout=300 if timeout is None else timeout,
             cancel=self._cancel,
+            on_delta=on_delta,
+            enable_thinking=enable_thinking,
         )
 
     def _local_max_tokens(

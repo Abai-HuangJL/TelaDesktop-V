@@ -87,7 +87,7 @@
 
 ### D1：两条链共用一条阶段流水线
 
-- 项目创建时只选入口 `entry: "idea" | "script"`；两条链的**分叉只在开头两个阶段**，资产阶段起完全相同：
+- 项目创建时只选入口 `entry: "idea" | "script"`，并填写项目名与创意 / 剧本；**画幅、时长档、画风、段缝不在创建表单出现**，统一在进入工作台后的 `g0` 锁卡阶段设置（避免创建时未定稿、进工作台又要改）。两条链的**分叉只在开头两个阶段**，资产阶段起完全相同：
 
 | 阶段 | 链 1 | 链 2 | 产物 |
 |---|---|---|---|
@@ -119,12 +119,13 @@
   - 内部仍是 MV 的「最多 3 次：解析 → 校验 → 追加修复指令」循环，**锁在整个循环期间持有**，避免修复轮次被别的请求插入。
   - `compile` 阶段的校验用 `prompt_h3.finalize` + `validate_prompt`（`target="Ref2VA"`、`labels=...`、`output_language="en"`）；其余阶段用 `app/director_prompt.py` 的解析/归一化（`defects` 列表，带 `code/field/message`）。
 - `_chat` 增加可选覆盖参数（`max_tokens=None, temperature=None, timeout=None`），默认行为不变；新增 `_stage_local_tokens`（本地：`ctx - prompt - 2048`，下限 1024，上限 `LOCAL_MAX_TOKENS`）。云端阶段上限沿用 MV：`min(32768, max(8192, cloud.maxTokens))`，温度 `0.5`，超时 `max(300, cloud.timeoutS)`。本地温度 `0.4`，超时 `600`。
+- 大纲支持**流式**：`LlmCloud.chat` / `LlamaServer.chat` 新增 `on_delta`，`llm_common.read_chat_stream` 解析 OpenAI 兼容 SSE（兼容非流式 JSON 回退）；`generate_director_stage` 在 outline 发 `director.stream`（`start/phase/reasoning/content/done/error`），阶段前端累积显示「思考过程」与「生成结果」。本地 provider 仅在请求体 `thinking: true` 时打开 `enable_thinking`（默认关闭，避免长推理拖慢大纲；实测开启后本地 9B 的推理可达数万字）。
 - 阶段提示词与 JSON 契约集中在**新文件** `app/director_prompt.py`（不塞进 `prompts.py`）：`build_stage_messages` / `parse_stage` / `normalize_*` / `repair_instruction`；`build_compile_messages` 复用 `prompt_h3.build_messages`，并新增可选参数 `extra_system: str = ""` 把导演契约追加到 system 末尾（向后兼容）。
 - 编排与阶段门在 `app/directorservice.py`；它**不持有模型连接**，只调 `ctx.prompts.generate_director_stage(...)`、`ctx.runner`、`ctx.jobs`、`ffmpeg/ffprobe`。
 
 ### D3：G0 六项锁与空间锚点做成前置表单
 
-`g0` 字段（创建时填，之后可改，改动会 `stale` 下游）：
+`g0` 字段（在「锁卡」阶段填写，之后可改，改动会 `stale` 下游；创建项目时使用默认值）：
 
 | 键 | 取值 | 默认 | 说明 |
 |---|---|---|---|
@@ -321,7 +322,7 @@
 | GET | `/api/director/projects/{id}` | 完整项目 |
 | PATCH | `/api/director/projects/{id}` | 改 `title` / `g0` / `space` / `inputs`（触发 `stale`） |
 | DELETE | `/api/director/projects/{id}` | 删项目与两棵树 |
-| POST | `/api/director/projects/{id}/outline` | 链 1 大纲（LLM） |
+| POST | `/api/director/projects/{id}/outline` | 链 1 大纲（LLM，流式；`thinking: true` 时输出推理） |
 | POST | `/api/director/projects/{id}/script` | 链 1 剧本 / 链 2 剧本体检（LLM，默认执行） |
 | POST | `/api/director/projects/{id}/assets/extract` | 三清单 → 资产清单（LLM） |
 | POST | `/api/director/projects/{id}/assets/generate` | 后台：逐张 ideogram + upscale |
@@ -347,13 +348,14 @@
 - 侧栏：「视频生成」分组下新增「导演台」入口（与极简生成 / 工作台 / MV 制作并列，图标 `Clapperboard`）；active 判断归到该分组。不改 `NUMBERED_PAGES`。
 - 页面结构（仿 `Mv.tsx`）：
   - 顶栏：项目名、入口标签、LLM 状态徽标（复用 `useLlmStatus`）、保存状态、取消按钮。
-  - 阶段导航：锁卡 → 大纲 → 剧本 → 资产 → 分镜 → 提示词 → 渲染（共 7 个阶段按钮，带状态徽标 `idle/ready/running/done/confirmed/stale/failed`）；成片与投喂包在渲染面板里展示与操作。
-- 页面结构（P1 落地）：顶部 7 个阶段按钮（锁卡 / 大纲 / 剧本 / 资产 / 分镜 / 提示词 / 渲染，带状态徽标）切换主区；主区按阶段显示对应面板（锁卡表单 / 大纲 JSON / 剧本 JSON + 体检留痕 / 资产表 + 帧锚新增 / 分镜卡片 / 每段提示词文本框 / 渲染参数与操作）。`PromptEditor` 不在 P1 内复用（提示词按段纯文本框 + 编译按钮），P2 再接六段式着色。
+  - **创建页（2026-12-28 UI/UX 优化）**：入口切换改为 100% 宽度、两项等宽的分段选项卡（`role=tablist`）；「一句话创意」为多行 `textarea`（可写主角 / 处境 / 冲突 / 反转 / 钩子）；画幅 / 时长档 / 画风从创建表单移除，改由 `g0` 锁卡统一设置，创建页用信息条说明；「最近项目」整行可点击进入（标题、入口、资产数、段数、更新时间），删除按钮独立在行尾；行有 hover / focus-visible 状态。
+  - **阶段导航（2026-12-28 UI/UX 优化）**：7 个阶段改为带序号 / 对勾的步骤轨道（`ol`，步骤间箭头连接），当前步高亮，已完成步序号打勾；状态改为高对比度药丸（底色 + 边框 + 圆点 + 文字），与阶段名分两行并保留 4px 间距，避免只有灰色小字。
+  - **大纲流式**：大纲阶段显示双栏流式面板（左「思考过程」= 推理增量或阶段进度，右「生成结果」= 大纲 JSON 增量），带耗时与状态；`thinking` 开关默认关闭，不阻塞其它阶段；失败时保留已收到的内容并可直接重试。`PromptEditor` 不在 P1 内复用（提示词按段纯文本框 + 编译按钮），P2 再接六段式着色。
   - 底部操作条：`上一步 / 确认并继续 / 重新生成`，不可用时给原因。
 - `api.ts` 新增 `director*` 方法（options / projects / create / project / patch / delete / outline / script / scriptSkip / assetsExtract / assetsGenerate / assetRegenerate / shotsSplit / compile / patchShot / validate / confirm / reopen / renderSettings / render / stop / regenerate / merge / resetRender / exportFeed）。
 - `types.ts` 新增 `DirectorProject` / `DirectorAsset` / `DirectorShot` / `DirectorStageStatus` / `DirectorOptions` 等。
 - 空态与错误：未启用提示词助手时整页提示去设置；缺 Ideogram / RelayVSR 时资产阶段显示依赖检查与「去资产页 / 下载中心」；LLM 忙/本地模型被渲染占用时按钮禁用并说明。
-- 样式：`web/src/styles.css` 末尾新增 `.director-head` / `.director-stack` / `.director-list` / `.director-table` 少量样式，其余复用现有 `.row/.gap-2/.wb-card/.cmd-block/.field/.muted/.small/.spacer`。
+- 样式：`web/src/styles.css` 末尾新增导演台专用样式（`.director-steps` / `.director-step*`、`.director-tabs` / `.director-tab`、`.director-projects` / `.director-project-*`、`.director-stream*`、`.director-head-icon`、`.director-outline-option`，以及既有的 `.director-head` / `.director-stack` / `.director-list` / `.director-table`），其余复用现有 `.row/.gap-2/.wb-card/.cmd-block/.field/.muted/.small/.spacer`。
 - 投喂包导出：成片或编译确认后，渲染面板「导出投喂包」按钮调用 `POST …/export/feed`，展示生成的三个文件（可打开所在目录 / 复制路径）。
 
 ### D15：技能分发与许可

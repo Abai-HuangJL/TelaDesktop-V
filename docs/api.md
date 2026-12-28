@@ -1033,7 +1033,7 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
 | PATCH | `/api/director/projects/{id}` | 改 `title` / `g0` / `space` / `inputs` / `assets`；改动把已完成的阶段标 `stale` |
 | DELETE | `/api/director/projects/{id}` | 删除项目目录与输出树 |
 | POST | `/api/director/projects/{id}/script/skip` | 链 2 跳过剧本体检：`scriptCheck = {status:"skipped", at, by}`，`script` 阶段记 `done` |
-| POST | `/api/director/projects/{id}/outline` | 链 1 大纲（LLM） |
+| POST | `/api/director/projects/{id}/outline` | 链 1 大纲（LLM，流式；body 可带 `{"thinking": true}` 启用模型推理输出） |
 | POST | `/api/director/projects/{id}/script` | 链 1 剧本 / 链 2 剧本体检（LLM） |
 | POST | `/api/director/projects/{id}/assets/extract` | 三清单 → 资产清单（LLM） |
 | POST | `/api/director/projects/{id}/assets/generate` | 后台：逐张 ideogram → upscale；缺权重 `DIRECTOR_IDEOGRAM_UNAVAILABLE` / `DIRECTOR_UPSCALER_MISSING` |
@@ -1075,6 +1075,12 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
   `forest-laoli-h3/scripts/h3_lint.py` 负责，P2 接入（设置里指定脚本路径，`run_capture --json`）。
 - 阶段状态：`idle / ready / running / done / confirmed / failed / stale`；上游改动把下游标 `stale`。
 - SSE：`director.state`，载荷 `{projectId, stage, status, message, jobId, shotIndex, progress}`。
+- SSE：`director.stream`，仅大纲阶段（`stage="outline"`）。载荷
+  `{projectId, stage, requestId, kind, text?, message?, detail?, meta?, elapsedMs?}`：
+  `start` / `phase`（阶段进度）/ `reasoning`（模型推理增量，`thinking: true` 或云端推理模型）/
+  `content`（大纲 JSON 增量）/ `done` / `error`；前端累积显示「思考过程」与「生成结果」。
+  本地 provider 仅在 `thinking: true` 时打开 `chat_template_kwargs.enable_thinking`（默认关闭，
+  避免长推理拖慢大纲）；云端 provider 忽略该开关，模型自带推理时会流式输出。
 - 错误码：`DIRECTOR_*` 默认 400；`DIRECTOR_BUSY` / `DIRECTOR_LLM_BUSY` / `DIRECTOR_RENDER_LOCKED` /
   `DIRECTOR_CANCELLED` → 409；`DIRECTOR_NOT_FOUND` / `DIRECTOR_SHOT_NOT_FOUND` / `DIRECTOR_ASSET_NOT_FOUND` → 404；
   `DIRECTOR_FFMPEG_FAILED` / `DIRECTOR_FFMPEG_TIMEOUT` → 502。
@@ -1358,6 +1364,7 @@ Windows 设备名或以点结尾。
 | `app.update.cancelled` | 用户取消下载 |
 | `app.update.installing` | 已启动更新助手，应用即将退出并静默安装 |
 | `director.state` | 导演台阶段/任务状态（`projectId` / `stage` / `status` / `message` / `jobId` / `shotIndex` / `progress`） |
+| `director.stream` | 导演台大纲流式增量（`kind` = `start` / `phase` / `reasoning` / `content` / `done` / `error`，`text` 为增量） |
 
 前端只在 `web/src/lib/useEvents.ts` 建一个 `EventSource`，由它把事件映射到 Zustand live
 store 与 TanStack Query 缓存；不要在多个组件里重复创建连接。

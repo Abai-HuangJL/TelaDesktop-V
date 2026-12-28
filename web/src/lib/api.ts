@@ -347,7 +347,7 @@ export const api = {
     title: string;
     idea?: string;
     script?: string;
-    g0: Record<string, unknown>;
+    g0?: Record<string, unknown>;
   }) =>
     request<{ project: DirectorProject }>("/api/director/projects", {
       method: "POST",

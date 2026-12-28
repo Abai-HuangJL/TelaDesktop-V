@@ -7,7 +7,7 @@ import time
 from typing import Any, Callable
 
 from .config import SettingsStore
-from .llm_common import ChatResult, LlmError
+from .llm_common import ChatResult, LlmError, read_chat_stream
 from .secrets import SecretStore
 
 
@@ -74,6 +74,7 @@ class CloudProvider:
         timeout: float | None = None,
         cancel: Any | None = None,
         model: str | None = None,
+        on_delta: Callable[[dict[str, str]], None] | None = None,
     ) -> ChatResult:
         if not self.configured():
             raise LlmError(
@@ -88,6 +89,7 @@ class CloudProvider:
         if not key:
             raise LlmError("LLM_AUTH_FAILED", "缺少 API Key", "请在设置中填写，或设置 TELA_LLM_API_KEY")
 
+        streaming = on_delta is not None
         payload = {
             "model": str(model or self.model()),
             "messages": messages,
@@ -97,14 +99,16 @@ class CloudProvider:
             "max_tokens": int(
                 max_tokens if max_tokens is not None else self.config.get("maxTokens", 4096)
             ),
-            "stream": False,
+            "stream": streaming,
         }
         headers = {
             "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",
-            "Accept": "application/json",
+            "Accept": "text/event-stream" if streaming else "application/json",
         }
         start = time.perf_counter()
+        streamed: dict[str, Any] | None = None
+        chunks: list[bytes] = []
         try:
             with self._client(timeout) as client:
                 with client.stream("POST", endpoint, json=payload, headers=headers) as response:
@@ -132,11 +136,13 @@ class CloudProvider:
                             f"云端请求失败（HTTP {response.status_code}）",
                             _body_excerpt(response),
                         )
-                    chunks: list[bytes] = []
-                    for chunk in response.iter_bytes():
-                        if cancel is not None and cancel.is_set():
-                            raise LlmError("LLM_CANCELLED", "已取消生成")
-                        chunks.append(chunk)
+                    if streaming:
+                        streamed = read_chat_stream(response.iter_lines(), on_delta=on_delta, cancel=cancel)
+                    else:
+                        for chunk in response.iter_bytes():
+                            if cancel is not None and cancel.is_set():
+                                raise LlmError("LLM_CANCELLED", "已取消生成")
+                            chunks.append(chunk)
         except LlmError:
             raise
         except Exception as exc:  # noqa: BLE001 - httpx raises several classes
@@ -145,6 +151,22 @@ class CloudProvider:
             raise LlmError("LLM_OFFLINE", "无法连接云端模型服务", str(exc)) from exc
 
         elapsed = int((time.perf_counter() - start) * 1000)
+        if streamed is not None:
+            content = str(streamed.get("content") or "").strip()
+            if not content:
+                raise LlmError("LLM_BAD_RESPONSE", "云端返回了空内容")
+            usage_raw = streamed.get("usage") or {}
+            return ChatResult(
+                content=content,
+                model=str(streamed.get("model") or self.model()),
+                finish_reason=str(streamed.get("finish_reason") or ""),
+                elapsed_ms=elapsed,
+                usage={
+                    "promptTokens": int(usage_raw.get("prompt_tokens") or 0),
+                    "completionTokens": int(usage_raw.get("completion_tokens") or 0),
+                },
+                provider="cloud",
+            )
         try:
             data = json.loads(b"".join(chunks).decode("utf-8", "replace"))
         except ValueError as exc:

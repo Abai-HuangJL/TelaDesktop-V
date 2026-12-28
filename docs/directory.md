@@ -49,7 +49,7 @@ web/                     React 18 + TypeScript + Vite 前端
   src/components/        AppShell、workbench/、queue/、library/、storyboard/、refmod/、
                          inpaint/、prompt/、audio/、assets/、settings/
   src/lib/               api、queries、spec、router、useEvents、theme、mask、promptLanguage
-  src/stores/            Zustand：ui / live / toasts / workbench / update / mv
+  src/stores/            Zustand：ui / live / toasts / workbench / update / mv / director（大纲流式状态）
 resources/models/manifest.json   内置模型下载清单
 resources/skills/h3-prompt-writing/   H3 提示词技能（含 SOURCE.md 来源与 sha256）
 resources/skills/forest-laoli-h3/     随包分发的 forest-laoli-h3 v3.3.1（MIT，SOURCE.md 记录 commit / sha256）

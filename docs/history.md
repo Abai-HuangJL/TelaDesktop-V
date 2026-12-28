@@ -131,15 +131,35 @@
 > 测试：`test_directorspec.py` 的 `test_director_frames_follow_the_actual_duration`（6 / 6.5 / 7 / 8 s），
 > `test_directorservice.py` 断言 spec frames 与 `generationFrames` / `keepFrames` 同值；全量 **1661 passed**。
 >
-> **构建记录（2026-12-28，`0.21.0`）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0`
+> **构建记录（2026-12-28，`0.21.0`，UI/流式改动后重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0`
 > 完整流水线通过（直接 `.\build.ps1` 被 PowerShell 执行策略 `AuthorizationManager check failed` 拦截；当前 shell
 > 没有 `pwsh`）。步骤：版本校验（app / web / 安装包一致）→ `build\version_info.txt` → 前端 → PyInstaller
 > （`dist\TelaDesktop` 47.7 MB）→ `--smoke-test`（HTTP 健康检查通过，pid 19128，引擎未激活 / installable，
 > RTX 5090 / 驱动 621.47）→ NSIS。产物：
-> `dist\TelaDesktop-Setup-0.21.0.exe` **24,411,184 B**，SHA256
-> `D7CE40BCDC42BD4F34F75CA305A1D124FD1EE6A0B9A8B7507773E900695C161C`，FileVersion/ProductVersion `0.21.0`；
+> `dist\TelaDesktop-Setup-0.21.0.exe` **24,417,367 B**，SHA256
+> `FEE229267AD63AEA723287EB3703A4F968CFACCB73EE7A64253293D0AD594FD7`，FileVersion/ProductVersion `0.21.0`；
 > 发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希；`dist\` 仅留安装包（免安装目录已按脚本移除）。
 > `build.ps1` / `installer\installer.nsi` 的 UTF-8 BOM 复核仍在（`EF BB BF`）。**未发布** GitHub Release。
+>
+> **UI/UX 优化与大纲流式（2026-12-28，同版本）**：按 `ui-ux-pro-max` 做了一轮导演台视觉 / 交互重构：
+> 创建页入口改为 100% 等宽分段选项卡（`role=tablist`）；「一句话创意」升级为多行 `textarea`；
+> 移除创建表单里的画幅 / 时长档 / 画风，统一在 G0 锁卡设置（创建页信息条解释原因）；
+> 最近项目整行可点击（标题 / 入口 / 资产数 / 段数 / 更新时间 + hover / focus-visible），删除按钮独立；
+> 阶段导航改为带序号 / 对勾与箭头的 7 步轨道，状态改为高对比药丸（底色 + 边框 + 圆点 + 文字，
+> 与阶段名 4px 间距）；大纲阶段新增双栏流式面板（思考过程 / 生成结果 + 耗时 + 失败重试）。
+>
+> 流式链路：`llm_common.read_chat_stream` 解析 OpenAI 兼容 SSE（非流式 JSON 回退），
+> `LlmCloud.chat` / `LlamaServer.chat` 增加 `on_delta`（local 走 `_post_chat_stream`，保留空内容时
+> 关思考重试）；`prompt_h3` / 导演阶段复用它。`PromptService.generate_director_stage` 为 outline 发
+> `director.stream`（`start/phase/reasoning/content/done/error`），`director.state` 保持；前端新增
+> `stores/director.ts` + `useEvents.ts` 订阅，流状态跨阶段切换保留。`POST …/outline` 支持
+> `{thinking: true}`：本地 provider 仅此时打开 `chat_template_kwargs.enable_thinking`。
+> 实测（本地 Qwen3.5-9B，thinking 关）：首个 content 增量 10.6 s，done 14.8 s，4.2 s 内收到 17 个
+> content 分片、共 916 字符；thinking 开：总耗时约 128 s、推理 67,780 字符，因此默认关闭。
+> 用无头 Chrome + CDP 对创建页、阶段页与生成中状态截图复核（`.tmp/director-home.png` /
+> `director-project.png` / `director-stream.png`，不入库）。测试新增 `tests/test_llm_stream.py`
+> （SSE 解析 / 非流式回退 / 大纲流事件顺序），全量 **1663 passed**；`pnpm build` 通过
+> （1810 modules，`index-9oY3gMN0.js` 1,035.35 kB / `index-CUeeERSB.css` 146.83 kB）。
 
 ## 0.20.0 图像 / 视频超分（2026-12-27）
 
