@@ -539,9 +539,11 @@ class DirectorService:
         shot["attempts"] = int(shot.get("attempts") or 0) + 1
         duration = float(shot.get("durationS") or 0)
         generation = directorspec.render_frames(duration)
-        keep = directorspec.target_frames(duration)
+        # The engine's grid frame count is authoritative for the final clip too;
+        # keepFrames stays in the stored record for compatibility but is the
+        # same value (no MV-style separate ceil(duration*24) trim target).
         shot["generationFrames"] = generation
-        shot["keepFrames"] = keep
+        shot["keepFrames"] = generation
         self._patch_shot(project_id, index, shot)
         self._emit(project_id, "render", "running", message=f"渲染段 {index}", shot_index=index)
         prepared, _issues = directorspec.build_shot_spec(
@@ -577,7 +579,7 @@ class DirectorService:
             return "failed", shot["error"]
         video_path = out_dir / f"shot_{index:03d}.mp4"
         try:
-            mvmedia.trim_shot(self._ffmpeg(), raw_path, None, video_path, keep_frames=keep)
+            mvmedia.trim_shot(self._ffmpeg(), raw_path, None, video_path, keep_frames=generation)
         except Exception as exc:  # ffmpeg failure must mark this shot, not the whole thread
             shot["rawPath"] = str(raw_path)
             shot["status"] = "failed"

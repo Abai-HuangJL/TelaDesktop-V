@@ -8,7 +8,7 @@ import pytest
 from app import directorservice, mvmedia
 from app.director import DirectorError, DirectorStore
 from app.directorservice import DirectorService
-from app.directorspec import render_frames, target_frames
+from app.directorspec import render_frames
 
 
 class FakeJobs:
@@ -230,7 +230,7 @@ def test_render_shot_uses_generated_audio_and_slot_refs(tmp_path: Path, monkeypa
     ].endswith("shots/shot_001.mp4")
     assert render_specs[0]["output"]["frames"] == render_frames(8.0) == 192
     assert settled["shots"][0]["generationFrames"] == render_frames(8.0)
-    assert settled["shots"][0]["keepFrames"] == target_frames(8.0)
+    assert settled["shots"][0]["keepFrames"] == render_frames(8.0)
     assert settled["shots"][0]["status"] == "succeeded"
     assert settled["final"]["status"] == "done"
 

@@ -1065,7 +1065,8 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
   `labels` 按槽位 1..N；`textOnly` 资产的 `definition` 作为文字档写入 brief。
 - 渲染：每段 `build_minimal_spec("ref2va-multi")` + refs 按槽位顺序 + `audio={"mode":"generate"}` +
   `output.frames = directorspec.render_frames(durationS)`（实际时长 × 24 向上吸到 H3 `5+17k`；**不沿用**
-  `mv.shot_frames` 的 `floor+1` 秒生成）；保留帧 `keepFrames = target_frames(durationS)`（`round(24 × durationS)`）。
+  `mv.shot_frames` 的 `floor+1` 秒生成）。`keepFrames` 与 `generationFrames` 同值（引擎网格帧数），
+  成片直接使用引擎产出的网格帧数，不再按另一目标裁剪；6 s 段 = 158 帧 / 6.583 s。
   引擎原始产物落 `raw/`，截帧落 `shots/shot_00N.mp4`；默认 `megapixels=0.5`、SelfLift
   `{enabled:true,stage1Steps:5,scale:2.0}`，可改可关。截帧用 `mvmedia.trim_shot(..., audio_segment=None)`
   （保留内嵌音轨），合成用 `concat_shots(..., keep_audio=True)`。

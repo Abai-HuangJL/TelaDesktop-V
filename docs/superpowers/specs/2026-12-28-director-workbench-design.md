@@ -47,7 +47,7 @@
 | `<Picture N>` 是槽位序号，全片固定、每段全挂 | H3 / forest 铁律 | 每段 refs 列表相同，不按段裁剪 |
 | 正文英文、`<d>` 台词、无否定词/元描述 | H3 / forest | 编译强制 `output_language="en"` |
 | `MAX_SHOT_REFS = 16` | `command.py` | 9 张图在技术上限内 |
-| 帧数 `5+17k` 吸附 | H3 规格 | 渲染帧数 = 实际时长 × 24 向上吸到 `5+17k`（`directorspec.render_frames`）；保留帧 = `round(durationS*24)`（`target_frames`），不复用 `mv.shot_frames` 的 `floor+1` 秒与 `ceil` 保留逻辑 |
+| 帧数 `5+17k` 吸附 | H3 规格 | 渲染帧数 = 实际时长 × 24 向上吸到 `5+17k`（`directorspec.render_frames`）；该网格帧数同时是成片帧数（不再按 `round(durationS*24)` 截帧），不复用 `mv.shot_frames` 的 `floor+1` 秒与 `ceil` 保留逻辑 |
 | `ideogram`：0–3 图、PNG、英文、无 AI 优化 | `command.py` / `validate.py` | 资产图用纯文生图，不走 `optimize()` |
 | `upscale`：`:x2` 与模型匹配、图像源 `frames=1` | 规则 37 | 资产超分固定 RelayVSR x2 + x2 VAE |
 | 本地 LLM 与渲染互斥 | `_before_render` | 渲染开始前必须没有进行中的 LLM 阶段 |
@@ -67,7 +67,7 @@
 - 帧锚图（首/尾帧 / 构图锚）进 P1：资产 `role` 增加 `frame`，占 9 图预算优先级 ①（1–2 张），分镜段可用 `anchorIds` 指定挂哪几张锚图。
 - 分镜阶段：LLM 把剧本切成 4–15 s 的「分镜段」，每段有镜行、台词、声音三层、`subjectIds`；可逐段编辑。
 - 编译阶段：每段一次 LLM 调用产出 Ref2VA 六段式提示词，`prompt_h3.finalize` 归一化，机检给出阻断/告警；可手改并重检。
-- 渲染阶段：逐段 `ref2va-multi` 生成（固定 9 图槽、`audio=generate`、默认 **0.5 MP + SelfLift ×2**，参数可改、SelfLift 可禁用）；渲染帧数由**实际段时长** × 24 向上吸到 `5+17k`（不沿用 MV 的 `floor+1` 秒生成），截帧时保留 `round(durationS×24)` 帧（不复用 MV 的 `ceil` 保留逻辑），合成带音轨的成片；支持单段重跑、停止、重置。
+- 渲染阶段：逐段 `ref2va-multi` 生成（固定 9 图槽、`audio=generate`、默认 **0.5 MP + SelfLift ×2**，参数可改、SelfLift 可禁用）；渲染帧数由**实际段时长** × 24 向上吸到 `5+17k`（不沿用 MV 的 `floor+1` 秒生成），**引擎实际产出的网格帧数就是成片帧数**（不再有独立的保留帧裁剪目标），合成带音轨的成片；支持单段重跑、停止、重置。
 - 导出「投喂包」进 P1：`段NN_时长_标题.txt`（剥壳六段式）+ `图槽表.md` + `清单.json`（`images[]` 全片等长同序，UTF-8 无 BOM），落 `<output>/director/<id>/feed/`。
 - 阶段门：每个阶段可「确认」，下游只在上游确认后可跑；上游改动把下游标 `stale`，不静默重跑。
 - 复用现有提示词助手模型配置；不新增 API Key / 模型设置。
@@ -292,7 +292,7 @@
   2. 渲染设置覆写：`checkpoint`（来自 `project.render`）、`lora`、`quant.dit`、`sampling`（sampler/steps）、`latentUpscale`（selfLift 开关）。
   3. `refs = [{"kind": "image", "path": <槽位顺序的定版资产图>, "sizeExpr": "max"} for slot in 1..N]`——**全段相同**，`textOnly` 资产不占槽。`MAX_SHOT_REFS=16` ≥ 9。
   4. `audio = {"mode": "generate", "path": ""}`（默认；不注入歌曲音频）。`prompt = {"text": shot.prompt.text, "negative": "", "fileMode": True}`。
-  5. `output`：`frames = directorspec.render_frames(durationS)`（实际时长 × 24 向上吸到 `5+17k`）、`aspect = g0.aspect`、`megapixels = render.megapixels`、`dir = <output>/director/<id>/raw`、`name = "shot_{index:03d}"`、`metadata = "none"`；`directorspec.target_frames(durationS)` 只作应用侧保留帧数（`shot.keepFrames`，`round(durationS*24)`），不进 spec。
+  5. `output`：`frames = directorspec.render_frames(durationS)`（实际时长 × 24 向上吸到 `5+17k`，该值同时作为 `shot.keepFrames`，成片即用该网格帧数，不再另有裁剪目标）、`aspect = g0.aspect`、`megapixels = render.megapixels`、`dir = <output>/director/<id>/raw`、`name = "shot_{index:03d}"`、`metadata = "none"`。
 - 提交：`runner.submit(prepared, title=f"导演 · {title} · 段{index}")`；后台线程 `POLL_INTERVAL_S=0.4` 轮询 `jobs.get()`，取消时 `runner.cancel(job_id)`（照抄 `MvService._wait_job`）。
 - 截帧：`mvmedia.trim_shot` 扩展 `audio_segment: str | Path | None = None`——为 `None` 时不加第二输入，改为 `-map 0:v:0 -map 0:a:0?`、`-frames:v <keep>`、`-t <duration>`，不再加 `-af apad`（H3 自带音轨随视频等长），仍保留 `-c:a aac -b:a 192k -ar 48000 -ac 2`；引擎产物没有音轨时 `-map 0:a:0?` 让输出退化为纯视频而不报错。MV 传 wav 时 argv 与旧行为完全一致（含 `-af apad`）。输出到 `<output>/director/<id>/shots/shot_001.mp4`。
 - 合成：`mvmedia.concat_shots` 扩展 `keep_audio: bool = False`——导演传 `True`，去掉 `-an` 并加 `-c:a aac -b:a 192k -ar 48000 -ac 2`；MV 默认 `False` 不变。成片 `<output>/director/<id>/final/<safeTitle>.mp4`。
@@ -462,7 +462,7 @@
 - `app/director_prompt.py`（新）：阶段系统提示与 JSON 契约、`build_stage_messages`、`parse_stage`、`normalize_outline/script/assets/shots`、`repair_instruction`、`format_compile_brief`、`asset_briefs_from_assets`、导演契约文本（从随包 `forest-laoli-h3` 或 `director.skillDir` 按阶段读参考文件、按 `charBudget` 截断）、`format_feed_package`（段 txt / 图槽表 / 清单.json 的内容生成）。
 - `app/director_lint.py`（新）：D10 的阻断子集（字段 / 时间戳 / 时长 / 语言 / 标签 / 画幅 / 密度 / 词数 / 台词 / 定格 / 词根 / 槽位）。
 - `app/directorservice.py`（新）：阶段门校验、资产出图（ideogram → upscale）后台线程、逐段渲染（提交 / 轮询 / 截帧 / 合成）、取消、`merge`、`reset_render`、`render_settings` 锁定、`export_feed`（写投喂包）、`skip_script_check`（链 2 留痕）、`_reconcile`（启动恢复）。
-- `app/directorspec.py`（新）：`build_asset_spec`（ideogram）、`build_asset_upscale_spec`（upscale）、`build_shot_spec`（ref2va-multi，仿 `mvspec`）；帧数用自有的 `render_frames` / `target_frames`，不再复用 `app.mv.shot_frames`。
+- `app/directorspec.py`（新）：`build_asset_spec`（ideogram）、`build_asset_upscale_spec`（upscale）、`build_shot_spec`（ref2va-multi，仿 `mvspec`）；帧数用自有的 `render_frames`（实际时长 × 24 向上吸 `5+17k`），不再复用 `app.mv.shot_frames`。
 - `app/prompts.py`：`generate_director_stage()`；`_chat` 加 `max_tokens`/`temperature`/`timeout` 覆盖参数；`_stage_local_tokens()`；`busy` 只读属性；`ACTIONS` 不变（导演不走 `optimize`）。
 - `app/prompt_h3.py`：`build_messages(..., extra_system: str = "")`；其余不动。
 - `app/mvmedia.py`：`trim_shot(..., audio_segment=None)`（保留内嵌音轨）；`concat_shots(..., keep_audio: bool = False)`；现有 MV 调用行为不变。
@@ -496,7 +496,7 @@
 
 - 一张角色三视图：Ideogram 4:3 @2.0 → 1632×1216 PNG → RelayVSR x2 → 3264×2432 PNG；场景 9:16 @2.0 → 2112×3776；道具 1:1 @1.0 → 1984×1984。
 - 一条 8 s 分镜段：`ref2va-multi`、`audio=generate`、refs 按槽位、默认 `megapixels=0.5` + SelfLift ×2、截帧 `keepFrames`、产物可播放且带音轨；关闭 SelfLift 后实际尺寸回到所选 MP 的吸附值，产物仍可播放。
-- 两段合成：成片时长 = 各段保留帧之和 / 24，音轨连续。
+- 两段合成：成片时长 = 各段网格帧之和 / 24（6 s 段为 158 帧 / 6.583 s），音轨连续。
 - 帧锚图：新增 `role="frame"` 资产 → Ideogram 出图 → RelayVSR x2 → 该段 refs 里占对应槽位，编译后的 `retention_analysis` / `<Picture N>` 对齐说明正确。
 - 投喂包：`段01_8s_标题.txt` / `图槽表.md` / `清单.json` 落 `feed/`；`清单.json` 的 `images` 全片等长同序；txt 无 Markdown 标记、UTF-8 无 BOM。
 - 命令/日志 argv 检查：资产 ideogram 无 H3 flag；超分只有 `render -i … --upscaler … -o …`；分镜只有 `ref2va-multi` 的正常参数。

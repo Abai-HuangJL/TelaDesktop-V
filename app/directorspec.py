@@ -17,28 +17,21 @@ from .models import engine_model_value, find_model
 from .spec import frames_for_duration, prepare_spec
 
 
-def target_frames(duration_s: Any) -> int:
-    """Frames for the requested duration: round half up at 24 fps."""
+def render_frames(duration_s: Any) -> int:
+    """Frames to ask the engine for, derived from the actual segment duration.
+
+    Director segments do not reuse MV's ``floor(duration) + 1`` padding or its
+    separate keep-frame rule.  The requested duration × 24 fps is snapped up to
+    H3's ``5 + 17k`` grid and that grid frame count is authoritative for both
+    the render and the final clip (no trim back to a second target).
+    """
     try:
         duration = float(duration_s)
     except (TypeError, ValueError, OverflowError):
         raise DirectorError("分镜时长不合法", "DIRECTOR_SHOT_DURATION_INVALID") from None
     if not math.isfinite(duration) or duration <= 0:
         raise DirectorError("分镜时长必须大于 0", "DIRECTOR_SHOT_DURATION_INVALID")
-    return max(1, int(math.floor(duration * 24.0 + 0.5)))
-
-
-def render_frames(duration_s: Any) -> int:
-    """Frames to ask the engine for: the target snapped up to H3's ``5 + 17k`` grid.
-
-    Director segments do not reuse MV's ``floor(duration) + 1`` padding or its
-    separate keep-frame rule.  The requested duration defines the frame count;
-    the grid is the only adjustment, and the final clip is trimmed back to
-    :func:`target_frames` so segment timing still matches the script.
-    """
-    target = target_frames(duration_s)
-    frames = frames_for_duration(target / 24.0, max_seconds=15.0)
-    return max(target, frames)
+    return frames_for_duration(duration, max_seconds=15.0)
 
 
 def build_asset_spec(

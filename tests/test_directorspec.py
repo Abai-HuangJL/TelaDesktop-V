@@ -7,7 +7,6 @@ from app.directorspec import (
     build_asset_upscale_spec,
     build_shot_spec,
     render_frames,
-    target_frames,
 )
 
 
@@ -122,20 +121,17 @@ def test_build_shot_spec_keeps_slot_order_and_generates_audio() -> None:
 
 
 def test_director_frames_follow_the_actual_duration() -> None:
-    # 6 s × 24 fps = 144 target frames; H3's 5+17k grid forces the render to 158.
-    assert target_frames(6.0) == 144
+    # 6 s × 24 fps = 144 → snapped up to the next H3 grid value 158.
     assert render_frames(6.0) == 158
     # An on-grid duration needs no enlargement.
-    assert target_frames(8.0) == 192
     assert render_frames(8.0) == 192
-    # Fractional durations round to the nearest frame; the render still snaps up.
-    assert target_frames(6.5) == 156
+    # Fractional durations are rounded to the nearest frame then snapped up.
     assert render_frames(6.5) == 158
-    # Director no longer pads like MV (MV would ask for 192 frames for 7 s).
+    assert render_frames(7.0) == 175
+    # Director no longer pads like MV (MV would ask for 192 frames for 7 s);
+    # the grid frame count is also the final clip length.
     from app.mv import shot_frames
 
-    assert target_frames(7.0) == 168
-    assert render_frames(7.0) == 175
     assert shot_frames(7.0) == (192, 168)
     assert render_frames(7.0) != shot_frames(7.0)[0]
 
