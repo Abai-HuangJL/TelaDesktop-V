@@ -308,6 +308,9 @@ class FakeResponse:
     def iter_bytes(self):
         yield json.dumps(self._payload).encode("utf-8")
 
+    def iter_lines(self):
+        yield json.dumps(self._payload)
+
 
 class FakeClient:
     def __init__(self, responses: list[dict], bodies: list[dict]) -> None:
@@ -445,6 +448,33 @@ def test_chat_empty_with_thinking_off_does_not_retry(tmp_path: Path, monkeypatch
         )
     assert len(bodies) == 1
     assert "retried_with_thinking_off=no" in excinfo.value.detail
+
+
+def test_chat_cancel_streams_so_it_stops_before_full_answer(tmp_path: Path, monkeypatch) -> None:
+    bodies: list[dict] = []
+    cancel = threading.Event()
+
+    class SlowResponse(FakeResponse):
+        def iter_lines(self):
+            cancel.set()
+            yield json.dumps(_chat_payload("ok", finish="stop", completion=8))
+
+    class SlowClient(FakeClient):
+        def stream(self, _method, _url, *, headers=None, json=None):
+            self.bodies.append(json)
+            return self.responses.pop(0)
+
+    fake = SlowClient([SlowResponse(_chat_payload("ok", finish="stop", completion=8))], bodies)
+    monkeypatch.setattr(httpx, "Client", lambda **_kwargs: fake)
+    with pytest.raises(LlmError) as excinfo:
+        _local_server(tmp_path).chat(
+            [{"role": "user", "content": "make a prompt"}],
+            max_tokens=8192,
+            cancel=cancel,
+            enable_thinking=False,
+        )
+    assert excinfo.value.code == "LLM_CANCELLED"
+    assert bodies[0]["stream"] is True
 
 
 class _Health(BaseHTTPRequestHandler):

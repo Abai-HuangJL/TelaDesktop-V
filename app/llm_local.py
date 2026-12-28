@@ -352,6 +352,8 @@ class LlamaServer:
         # ``reasoning_content`` and return an empty ``content``. Retry once with
         # thinking explicitly disabled before surfacing the opaque empty answer.
         for attempt in range(2):
+            if cancel is not None and cancel.is_set():
+                raise LlmError("LLM_CANCELLED", "已取消生成")
             request_body = dict(body)
             attempt_thinking = thinking if attempt == 0 else False
             request_body["chat_template_kwargs"] = {"enable_thinking": attempt_thinking}
@@ -362,7 +364,11 @@ class LlamaServer:
                 # thinking budget, so keep the budget at 0 instead of dropping it.
                 request_body["reasoning_effort"] = "none"
                 request_body["reasoning_budget_tokens"] = 0
-            if on_delta is not None:
+            # Always stream when a cancel token exists: a non-streaming HTTP
+            # response is only delivered after the whole generation finishes,
+            # so a user clicking "终止生成" during shots/compile would otherwise
+            # wait for the full answer before the request notices the flag.
+            if on_delta is not None or cancel is not None:
                 data = self._post_chat_stream(port, token, request_body, timeout, cancel, on_delta)
             else:
                 data = self._post_chat(port, token, request_body, timeout, cancel)

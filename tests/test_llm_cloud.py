@@ -32,6 +32,12 @@ class FakeResponse:
         else:
             yield b""
 
+    def iter_lines(self):
+        if isinstance(self._body, (dict, list)):
+            yield json.dumps(self._body)
+        elif isinstance(self._body, str):
+            yield self._body
+
 
 class FakeClient:
     def __init__(self, response: FakeResponse | Exception) -> None:

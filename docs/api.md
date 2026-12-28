@@ -1090,6 +1090,9 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
   `enable_thinking` / `chat_template_kwargs.enable_thinking`（禁用或启用）；端点返回 400/422 时
   先去掉模板开关、再去掉 `reasoning_effort` 重试。大纲与剧本阶段把以上设置以 SSE 流式展示；
   其它阶段同样生效但非流式返回。`POST …/llm/cancel` 可中断当前 LLM 阶段。
+- 终止生成：只要传入取消令牌，本地与云端请求都会强制使用流式响应（即使该阶段不向前端展示流式内容），
+  所以资产抽取 / 分镜 / 编译等非流式阶段也能在下一个 token 到达前停止；发起请求前和每次重试前都会
+  检查取消标记。取消后阶段恢复此前状态、不记失败，也不会自动启动下一次修复。
 - 剧本结构校验：`script` 阶段必须同时返回非空 `episodes[].scenes[].text` 与
   `segments[]`（每段 4–15 s，且 `episode`/`scene` 指向已存在的场次）；缺失或引用错误会进入最多
   3 次修复，仍不合格时返回 `DIRECTOR_STAGE_FAILED`，不会把只有分镜段、没有场次的残缺结果落盘。

@@ -100,7 +100,12 @@ class CloudProvider:
         if not key:
             raise LlmError("LLM_AUTH_FAILED", "缺少 API Key", "请在设置中填写，或设置 TELA_LLM_API_KEY")
 
-        streaming = on_delta is not None
+        # Stream whenever the caller may cancel, including the non-visible
+        # stages: non-streaming bodies arrive only when generation is done, so
+        # cancellation could not be observed until then.
+        streaming = on_delta is not None or cancel is not None
+        if cancel is not None and cancel.is_set():
+            raise LlmError("LLM_CANCELLED", "已取消生成")
         payload = {
             "model": str(model or self.model()),
             "messages": messages,

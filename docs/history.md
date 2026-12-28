@@ -141,7 +141,7 @@
 > 发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希；`dist\` 仅留安装包（免安装目录已按脚本移除）。
 > `build.ps1` / `installer\installer.nsi` 的 UTF-8 BOM 复核仍在（`EF BB BF`）。**未发布** GitHub Release。
 >
-> **构建记录（2026-12-29，`0.21.0`，剧本结构校验与截断重试修复后重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0 -SkipWeb` 完整流水线通过（PyInstaller 47.7 MB、冒烟、NSIS；前端未改沿用上次 bundle）；冒烟健康检查通过（引擎未激活 / installable，RTX 5090 / 驱动 621.47）。产物：`dist\TelaDesktop-Setup-0.21.0.exe` **24,433,652 B**，SHA256 `EE8EF6B5DAC7E00B44B4EBCA893E5C3DB0116F5F9B0AB6B119D121388CA19A6E`，FileVersion/ProductVersion `0.21.0`；发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希。
+> **构建记录（2026-12-29，`0.21.0`，终止生成强制流式修复后重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0 -SkipWeb` 完整流水线通过（PyInstaller 47.7 MB、冒烟、NSIS；前端未改沿用上次 bundle）；冒烟健康检查通过（引擎未激活 / installable，RTX 5090 / 驱动 621.47）。产物：`dist\TelaDesktop-Setup-0.21.0.exe` **24,428,385 B**，SHA256 `2CA172F87B03430DB4C9D6B7C87F82CDA2DD279E1161F786FECBA803CF243ACF`，FileVersion/ProductVersion `0.21.0`；发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希。
 >
 > **UI/UX 优化与大纲流式（2026-12-28，同版本）**：按 `ui-ux-pro-max` 做了一轮导演台视觉 / 交互重构：
 > 创建页入口改为 100% 等宽分段选项卡（`role=tablist`）；「一句话创意」升级为多行 `textarea`；
@@ -214,6 +214,13 @@
 > `test_parse_script_requires_episodes_scenes_and_referenced_segments`、
 > `test_script_retries_compact_after_truncated_json`、
 > `test_chat_empty_with_thinking_off_does_not_retry`）。
+> ⑦ 终止生成无效：先真机验证 `PromptService.cancel()` 可让流式剧本请求在 3.0 s 内抛
+> `LLM_CANCELLED`、llama-server 日志出现 `cancel task` 并 `stop processing`。进一步定位到真正
+> 问题：`Local.chat` / `CloudProvider.chat` 只在有 `on_delta` 时才流式，非流式 HTTP 响应要等整段
+> 生成结束才交付，期间不会检查取消标记；分镜 / 编译等不显示流式 UI 的阶段因此点「终止生成」后模型
+> 仍继续跑。修复：带 `cancel` 令牌时本地与云端都强制走流式（即使不向前端展示内容），并在发起请求前、
+> 每次重试前、每行 SSE 前检查取消；取消后不再进入下一次修复。`test_chat_cancel_streams_so_it_stops_before_full_answer`
+> 覆盖「请求中途取消立即抛 `LLM_CANCELLED`」。全量 **1676 passed**。
 
 ## 0.20.0 图像 / 视频超分（2026-12-27）
 

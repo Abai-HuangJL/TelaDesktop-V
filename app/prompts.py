@@ -1582,6 +1582,8 @@ class PromptService:
     ) -> ChatResult:
         cloud = config.get("cloud") or {}
         local = config.get("local") or {}
+        if self._cancel.is_set():
+            raise LlmError("LLM_CANCELLED", "已取消生成")
         if provider == "cloud":
             return self.cloud.chat(
                 messages,
