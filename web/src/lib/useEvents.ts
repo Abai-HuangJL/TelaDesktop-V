@@ -436,6 +436,16 @@ export function useServerEvents(): void {
     ];
     const listeners = jobEvents.map((name) => [name, jobHandler(name)] as const);
 
+    const onDirectorState = (event: MessageEvent) => {
+      try {
+        const payload = JSON.parse(event.data) as { projectId?: string };
+        void queryClient.invalidateQueries({ queryKey: ["director-project", payload.projectId || ""] });
+        void queryClient.invalidateQueries({ queryKey: ["director-projects"] });
+      } catch {
+        /* ignore malformed event */
+      }
+    };
+
     source.addEventListener("engine.state", onState as EventListener);
     source.addEventListener("engine.install.started", onStarted as EventListener);
     source.addEventListener("engine.install.finished", onFinished as EventListener);
@@ -455,6 +465,7 @@ export function useServerEvents(): void {
     source.addEventListener("app.update.failed", onAppUpdateFailed as EventListener);
     source.addEventListener("app.update.cancelled", onAppUpdateCancelled as EventListener);
     source.addEventListener("app.update.installing", onAppUpdate as EventListener);
+    source.addEventListener("director.state", onDirectorState as EventListener);
     for (const [name, handler] of listeners) {
       source.addEventListener(name, handler as EventListener);
     }
@@ -479,6 +490,7 @@ export function useServerEvents(): void {
       source.removeEventListener("app.update.failed", onAppUpdateFailed as EventListener);
       source.removeEventListener("app.update.cancelled", onAppUpdateCancelled as EventListener);
       source.removeEventListener("app.update.installing", onAppUpdate as EventListener);
+      source.removeEventListener("director.state", onDirectorState as EventListener);
       for (const [name, handler] of listeners) {
         source.removeEventListener(name, handler as EventListener);
       }
