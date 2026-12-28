@@ -1,0 +1,157 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from app import director_prompt
+
+
+def _project() -> dict:
+    return {
+        "title": "凶宅",
+        "entry": "script",
+        "g0": {"aspect": "9:16", "styleBase": "BASE_ANIME", "language": "zh", "durationTier": 8, "seam": "hard-cut"},
+        "space": {"furniture": ["八仙桌"], "positions": [], "directions": ["门口"], "doors": []},
+        "inputs": {"idea": "", "script": "顾深：你早就知道了。"},
+        "assets": {
+            "items": [
+                {"id": "a1", "slot": 1, "role": "character", "name": "顾深", "definition": "The man in Picture 1: ...", "textOnly": False},
+                {"id": "a2", "slot": None, "role": "prop", "name": "冥币", "definition": "A stack of joss paper.", "textOnly": True},
+            ]
+        },
+        "shots": [],
+    }
+
+
+def test_stage_list_and_messages_are_strict_json_contracts() -> None:
+    assert director_prompt.STAGES == ("outline", "script", "assets", "shots", "compile")
+    messages = director_prompt.build_stage_messages("outline", {"project": _project()})
+    assert messages[0]["role"] == "system"
+    assert "JSON" in messages[0]["content"]
+    assert messages[1]["role"] == "user"
+    assert "凶宅" in messages[1]["content"]
+
+
+def test_parse_stage_rejects_non_json_and_accepts_fenced_json() -> None:
+    with pytest.raises(director_prompt.StageParseError) as caught:
+        director_prompt.parse_stage("outline", "no json here", {"project": _project()})
+    assert caught.value.code == "DIRECTOR_STAGE_NOT_JSON"
+    data, defects, _warnings = director_prompt.parse_stage(
+        "outline",
+        "```json\n" + json.dumps({"logline": "一句话", "episodes": [], "spaceProposal": {}}) + "\n```",
+        {"project": _project()},
+    )
+    assert data["logline"] == "一句话"
+    assert defects == []
+
+
+def test_parse_assets_normalizes_slots_and_requires_character_seed() -> None:
+    content = json.dumps(
+        {
+            "items": [
+                {"role": "character", "name": "顾深", "prompt": "p", "definition": "d", "seed": 1},
+                {"role": "prop", "name": "冥币", "prompt": "p", "definition": "d"},
+            ]
+        }
+    )
+    data, defects, _warnings = director_prompt.parse_stage("assets", content, {"project": _project()})
+    assert [item["slot"] for item in data["items"]] == [1, 2]
+    assert defects == []
+
+    bad, bad_defects, _w = director_prompt.parse_stage(
+        "assets",
+        json.dumps({"items": [{"role": "character", "name": "顾深", "prompt": "p", "definition": "d"}]}),
+        {"project": _project()},
+    )
+    assert bad is not None
+    assert any(item["code"] == "DIRECTOR_ASSET_SEED_REQUIRED" for item in bad_defects)
+
+
+def test_parse_shots_validates_duration_cuts_and_subject_ids() -> None:
+    good = json.dumps(
+        {
+            "shots": [
+                {
+                    "index": 1,
+                    "title": "摊牌",
+                    "durationS": 8,
+                    "subjectIds": ["a1"],
+                    "anchorIds": [],
+                    "cuts": [
+                        {"n": 1, "at": 0.0, "framing": "medium", "angle": "side-45", "camera": "static", "action": "He puts it down.", "dialogue": []},
+                        {"n": 2, "at": 4.0, "framing": "close-up", "angle": "side-45", "camera": "push-in-10cm", "action": "She looks up.", "dialogue": []},
+                    ],
+                    "ambient": "clock ticks",
+                    "music": "N/A",
+                }
+            ]
+        }
+    )
+    data, defects, warnings = director_prompt.parse_stage("shots", good, {"project": _project()})
+    assert defects == []
+    assert data["shots"][0]["durationS"] == 8.0
+    assert not any("时长" in item["message"] for item in warnings)
+
+    bad = json.dumps(
+        {
+            "shots": [
+                {"index": 1, "title": "x", "durationS": 8, "subjectIds": ["nope"], "cuts": [{"n": 1, "at": 2.0, "action": "x"}]}
+            ]
+        }
+    )
+    _data, bad_defects, _w = director_prompt.parse_stage("shots", bad, {"project": _project()})
+    codes = {item["code"] for item in bad_defects}
+    assert "DIRECTOR_SHOT_SUBJECT_UNKNOWN" in codes
+    assert "DIRECTOR_SHOT_FIRST_AT_ZERO" in codes
+
+
+def test_compile_plan_labels_follow_slots_and_brief_has_no_field_names() -> None:
+    project = _project()
+    shot = {
+        "index": 1,
+        "title": "摊牌",
+        "durationS": 8.0,
+        "subjectIds": ["a1"],
+        "anchorIds": [],
+        "cuts": [
+            {"n": 1, "at": 0.0, "framing": "medium", "angle": "side-45", "camera": "static", "action": "He puts it down.", "dialogue": [{"speaker": "a1", "text": "你早就知道了。"}]}
+        ],
+        "ambient": "clock ticks",
+        "music": "N/A",
+    }
+    plan = director_prompt.compile_plan({"stage": "compile", "project": project, "shot": shot, "settings": {}})
+    assert plan["seconds"] == 8.0
+    assert plan["shots"] == 1
+    labels = [item["label"] for item in plan["labels"]]
+    assert labels == ["<Picture 1>"]
+    user = plan["messages"][1]["content"]
+    assert "subject_definitions" not in user
+    assert "你早就知道了" in user
+    assert "The man in Picture 1" in user
+    system = plan["messages"][0]["content"]
+    assert "DIRECTOR CONTRACT" in system
+
+
+def test_format_feed_package_three_files() -> None:
+    project = _project()
+    project["shots"] = [
+        {
+            "index": 1,
+            "title": "摊牌",
+            "durationS": 8.0,
+            "prompt": {
+                "text": "subject_definitions:\n<Subject 1> is ...\n\nsummary:\nreference generation — ...\n\nretention_analysis:\n...\n\ndetailed_description:\n[Shot 1] ...\n\noverall_soundscape:\n...\n\nnon_diegetic_music:\nN/A"
+            },
+        }
+    ]
+    files = director_prompt.format_feed_package(project)
+    names = [name for name, _text in files]
+    assert names == ["段01_8s_摊牌.txt", "图槽表.md", "清单.json"]
+    text = files[0][1]
+    assert "**" not in text
+    assert "```" not in text
+    manifest = json.loads(files[2][1])
+    assert manifest[0]["file"] == "段01_8s_摊牌.txt"
+    assert manifest[0]["images"] == ["01_character.png"]
