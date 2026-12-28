@@ -136,8 +136,8 @@
 > 没有 `pwsh`）。步骤：版本校验（app / web / 安装包一致）→ `build\version_info.txt` → 前端 → PyInstaller
 > （`dist\TelaDesktop` 47.7 MB）→ `--smoke-test`（HTTP 健康检查通过，pid 19128，引擎未激活 / installable，
 > RTX 5090 / 驱动 621.47）→ NSIS。产物：
-> `dist\TelaDesktop-Setup-0.21.0.exe` **24,417,367 B**，SHA256
-> `FEE229267AD63AEA723287EB3703A4F968CFACCB73EE7A64253293D0AD594FD7`，FileVersion/ProductVersion `0.21.0`；
+> `dist\TelaDesktop-Setup-0.21.0.exe` **24,417,027 B**，SHA256
+> `DF18DED96B452054C06DBE1D4C8E8048069428C1A4F6145A87957DFBA98E1985`，FileVersion/ProductVersion `0.21.0`；
 > 发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希；`dist\` 仅留安装包（免安装目录已按脚本移除）。
 > `build.ps1` / `installer\installer.nsi` 的 UTF-8 BOM 复核仍在（`EF BB BF`）。**未发布** GitHub Release。
 >
