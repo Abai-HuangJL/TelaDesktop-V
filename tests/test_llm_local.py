@@ -432,6 +432,21 @@ def test_chat_empty_error_reports_finish_reason_and_usage(
     assert "retried_with_thinking_off=yes" in excinfo.value.detail
 
 
+def test_chat_empty_with_thinking_off_does_not_retry(tmp_path: Path, monkeypatch) -> None:
+    bodies: list[dict] = []
+    fake = FakeClient([_chat_payload("", finish="length", reasoning="")], bodies)
+    monkeypatch.setattr(httpx, "Client", lambda **_kwargs: fake)
+    with pytest.raises(LlmError) as excinfo:
+        _local_server(tmp_path, thinking=False).chat(
+            [{"role": "user", "content": "make a prompt"}],
+            max_tokens=16384,
+            enable_thinking=False,
+            reasoning_budget=0,
+        )
+    assert len(bodies) == 1
+    assert "retried_with_thinking_off=no" in excinfo.value.detail
+
+
 class _Health(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
         self.send_response(200)

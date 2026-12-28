@@ -189,6 +189,62 @@ def test_script_rejects_segments_without_episodes(tmp_path: Path) -> None:
     assert events[-1]["kind"] == "error"
 
 
+class SequenceCloud(StreamingCloud):
+    def __init__(self, responses: list[ChatResult]) -> None:
+        super().__init__("")
+        self.responses = responses
+
+    def chat(self, messages, **kwargs) -> ChatResult:
+        self.calls.append({"messages": [dict(item) for item in messages], **kwargs})
+        return self.responses.pop(0)
+
+
+def test_script_retries_compact_after_truncated_json(tmp_path: Path) -> None:
+    settings = SettingsStore(tmp_path / "config" / "settings.json")
+    settings.update(
+        {
+            "promptAssistant": {
+                "provider": "cloud",
+                "cloud": {"baseUrl": "https://example/v1", "model": "m", "maxTokens": 4096, "timeoutS": 180},
+            }
+        }
+    )
+    bus = EventBus()
+    valid = json.dumps(
+        {
+            "episodes": [
+                {"index": 1, "scenes": [{"index": 1, "slug": "door", "conflict": "fear", "text": "A: Look."}]}
+            ],
+            "segments": [
+                {"index": 1, "episode": 1, "scene": 1, "function": "hook", "durationS": 15, "hook": "A looks"}
+            ],
+        }
+    )
+    cloud = SequenceCloud(
+        [
+            ChatResult('{"episodes": [', "m", "length", 1, {"promptTokens": 100, "completionTokens": 16384}),
+            ChatResult(valid, "m", "stop", 2, {"promptTokens": 120, "completionTokens": 80}),
+        ]
+    )
+    service = PromptService(settings, _Secrets(), bus, cloud=cloud, local=None, cache_dir=tmp_path / "cache")
+    result = service.generate_director_stage(
+        {
+            "stage": "script",
+            "project": {"id": "dr-4", "title": "House", "entry": "idea", "g0": {"aspect": "9:16"}},
+        }
+    )
+    assert result["data"]["episodes"][0]["index"] == 1
+    assert len(cloud.calls) == 2
+    second_messages = cloud.calls[1]["messages"]
+    # The truncated assistant answer is discarded, not appended to the repair history.
+    assert [item["role"] for item in second_messages] == ["system", "user", "user"]
+    assert "达到长度上限" in second_messages[-1]["content"]
+    events = [event.data for event in bus.history() if event.type == "director.stream"]
+    phases = [event["message"] for event in events if event["kind"] == "phase"]
+    assert any("截断" in message for message in phases)
+    assert events[-1]["kind"] == "done"
+
+
 class _Secrets:
     def llm_api_key(self) -> str:
         return "sk-test"

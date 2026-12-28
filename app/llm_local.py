@@ -399,9 +399,11 @@ class LlamaServer:
                 f"content_chars={len(content) if isinstance(content, str) else 0}, "
                 f"retried_with_thinking_off={'yes' if attempt else 'no'}"
             )
-            should_retry = attempt == 0 and (
-                thinking or bool(reasoning) or finish_reason == "length"
-            )
+            # Retrying the same request with thinking already disabled cannot
+            # recover an empty answer; it just burns another few minutes on a
+            # looping local model. The stage-level retry replaces the command
+            # with a shorter one instead.
+            should_retry = attempt == 0 and thinking
             if should_retry:
                 log.warning(
                     "local model returned empty content; retrying with thinking off (%s)",

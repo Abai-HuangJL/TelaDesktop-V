@@ -141,7 +141,7 @@
 > 发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希；`dist\` 仅留安装包（免安装目录已按脚本移除）。
 > `build.ps1` / `installer\installer.nsi` 的 UTF-8 BOM 复核仍在（`EF BB BF`）。**未发布** GitHub Release。
 >
-> **构建记录（2026-12-29，`0.21.0`，导演台完善、剧本流式与剧本结构校验后重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0` 完整流水线通过（前端、PyInstaller 47.7 MB、冒烟、NSIS）；冒烟健康检查通过（引擎未激活 / installable，RTX 5090 / 驱动 621.47）。产物：`dist\TelaDesktop-Setup-0.21.0.exe` **24,422,552 B**，SHA256 `0405A8C533BCA96BA4E16C8E3A83115008DE79AEB2B4D47F3714F1D7C1366A99`，FileVersion/ProductVersion `0.21.0`；发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希。
+> **构建记录（2026-12-29，`0.21.0`，剧本结构校验与截断重试修复后重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0 -SkipWeb` 完整流水线通过（PyInstaller 47.7 MB、冒烟、NSIS；前端未改沿用上次 bundle）；冒烟健康检查通过（引擎未激活 / installable，RTX 5090 / 驱动 621.47）。产物：`dist\TelaDesktop-Setup-0.21.0.exe` **24,433,652 B**，SHA256 `EE8EF6B5DAC7E00B44B4EBCA893E5C3DB0116F5F9B0AB6B119D121388CA19A6E`，FileVersion/ProductVersion `0.21.0`；发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希。
 >
 > **UI/UX 优化与大纲流式（2026-12-28，同版本）**：按 `ui-ux-pro-max` 做了一轮导演台视觉 / 交互重构：
 > 创建页入口改为 100% 等宽分段选项卡（`role=tablist`）；「一句话创意」升级为多行 `textarea`；
@@ -199,9 +199,21 @@
 > 不合格进入修复，最多 3 次后抛出 `DIRECTOR_STAGE_FAILED`，不落盘残缺剧本；提示词明确两个数组都必填。
 > 前端新增 `components/director/ScriptView.tsx`：分集剧本（第 N 场 / 标题 / 冲突 / 保留换行的正文）+
 > 分镜段卡片（集场 / 功能 / 时长 / 钩子）+ 缺失提示，替换原始 JSON；同步检查其余阶段，导演台已无
-> `JSON.stringify` 的原始展示（资产表、分镜表、编译卡片原本已是结构化 UI）。全量 **1673 passed**
-> （新增 `test_script_streams_phase_content_and_done`、`test_script_rejects_segments_without_episodes`、
-> `test_parse_script_requires_episodes_scenes_and_referenced_segments`）。
+> `JSON.stringify` 的原始展示（资产表、分镜表、编译卡片原本已是结构化 UI）。
+> ⑥ 本地模型循环与「第二次生成」失败：用户报告复现为 Inkling 按旧提示把 `scenes[].text` 写成
+> `【场】` 元数据 + 反复重复同一组台词，直到 16384 tokens（`finish_reason=length`）；随后
+> `Local.chat` 在关闭思考、无推理时仍自动重发同一请求，又多耗约 2 分钟并再次为空。修复：
+> ① 剧本提示限制每场 1–3 句台词、中文 ≤200 字、每集 1–2 场、覆盖大纲每一集、禁止重复循环；
+> ② `Local.chat` 只在 thinking=true 时做关闭思考重试（关闭思考且无推理时不再重发）；
+> ③ 大纲/剧本遇截断或非 JSON 时丢弃坏答案，用 `compact_retry_instruction` 从基础消息重试，
+> 不再把被截断的长答案拼进下一轮上下文。真机复测（Inkling-2-Mini、ctx 65536）：
+> `generate_director_stage` **attempts=1**、4 集 / 8 段、`defects=[]`；单独截断测试
+> 798–873 tokens / 8.8–9.5 s，旧版同一提示会跑到 16384 tokens。全量 **1675 passed**
+> （新增 `test_script_streams_phase_content_and_done`、
+> `test_script_rejects_segments_without_episodes`、
+> `test_parse_script_requires_episodes_scenes_and_referenced_segments`、
+> `test_script_retries_compact_after_truncated_json`、
+> `test_chat_empty_with_thinking_off_does_not_retry`）。
 
 ## 0.20.0 图像 / 视频超分（2026-12-27）
 

@@ -81,8 +81,14 @@ def _system(stage: str, payload: dict[str, Any]) -> str:
         "script": (
             "You are the screenwriter. Produce episodes with scenes containing playable dialogue "
             "(not just segment cut points) AND the segment cut points. Both episodes and segments "
-            "are required; every segment must reference an existing episode/scene. If the project "
-            "has an existing script, audit it instead of rewriting the events."
+            "are required; every segment must reference an existing episode/scene. Keep every "
+            "scenes[].text compact: plain action and dialogue only, 1-3 dialogue lines, no scene "
+            "headings or metadata brackets, and NEVER repeat or loop lines (at most 200 Chinese "
+            "characters or 400 English characters per scene). Include exactly one episode "
+            "entry for each episode in the outline (index 1..N); prefer 1 scene per episode "
+            "and use a second scene only when N <= 4; at most 2 segments per scene. Prefer "
+            "fewer, shorter scenes over a long screenplay. If the project has an existing "
+            "script, audit it instead of rewriting the events."
         ),
         "assets": (
             "You are the asset supervisor. Extract three lists (characters, scenes, "
@@ -153,7 +159,12 @@ def _user_for_stage(stage: str, payload: dict[str, Any]) -> str:
             "episodes[{index,scenes[{index,slug,conflict,text}]}], "
             "segments[{index,episode,scene,function,durationS,hook}]. "
             "At least one episode with at least one scene and one 4-15s segment; "
-            "every segment's episode/scene must reference an existing scene."
+            "every segment's episode/scene must reference an existing scene. "
+            "Limits: include one episode per outline episode (index 1..N); prefer 1 scene "
+            "per episode and use a second only when the outline has at most 4 episodes; each "
+            "scenes[].text is plain action+dialogue with 1-3 dialogue lines and at most "
+            "200 Chinese chars / 400 English chars; no scene headings, no metadata blocks, "
+            "never repeat or loop lines; at most 2 segments per scene."
         )
     elif stage == "assets":
         lines.append("script: " + json.dumps(project.get("script"), ensure_ascii=False)[:20000])
@@ -523,6 +534,27 @@ def repair_instruction(defects: list[Any], *, json_only: bool = True) -> str:
     )
     lines.extend(["", tail])
     return "\n".join(lines)
+
+
+def compact_retry_instruction(stage: str, *, reason: str = "") -> str:
+    """Replacement instruction when an answer was unparseable or truncated.
+
+    The old repair flow appended the whole broken assistant answer back into
+    the conversation. A local model that had already looped until the token
+    limit then kept looping with an even longer prompt, so discard that answer
+    and ask for a shorter complete one instead.
+    """
+    noun = "剧本" if stage == "script" else "大纲"
+    if reason == "length":
+        return (
+            f"上一次{noun}输出达到长度上限并被截断。请忽略上一次内容，重新输出一份完整但更短、"
+            "更紧凑的 JSON：减少场次和台词，不要重复任何句子或段落，不要重复结构，"
+            "不要输出解释、代码围栏或多余字段；只输出 JSON。"
+        )
+    return (
+        f"上一次输出不是可解析的 JSON。请重新输出完整但更短、更紧凑的{noun} JSON："
+        "不要重复任何句子或段落，不要输出解释或代码围栏；只输出 JSON。"
+    )
 
 
 # -- compile ----------------------------------------------------------

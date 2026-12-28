@@ -1093,6 +1093,11 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
 - 剧本结构校验：`script` 阶段必须同时返回非空 `episodes[].scenes[].text` 与
   `segments[]`（每段 4–15 s，且 `episode`/`scene` 指向已存在的场次）；缺失或引用错误会进入最多
   3 次修复，仍不合格时返回 `DIRECTOR_STAGE_FAILED`，不会把只有分镜段、没有场次的残缺结果落盘。
+- 截断 / 非法 JSON 重试：本地请求在已关闭思考且没有推理内容时不再重复同一请求（避免无意义的
+  「第二次生成」）；大纲 / 剧本阶段遇到 `finish_reason=length` 或非 JSON 时会丢弃坏答案，
+  用紧凑指令重新生成，不再把被截断的长答案拼进下一轮上下文。剧本提示限定每场 1–3 句台词、
+  中文 ≤200 字符、每集 1–2 场，禁止重复循环；`prompt_tokens`/`completion_tokens` 为 0 时按
+  llama-server 未回传 usage 处理，阶段级重试可继续。
   只有没有活动 LLM 请求（例如资产图生成线程不在调用模型）时 `{cancelled:false}`。
 - 错误码：`DIRECTOR_*` 默认 400；`DIRECTOR_BUSY` / `DIRECTOR_LLM_BUSY` / `DIRECTOR_RENDER_LOCKED` /
   `DIRECTOR_CANCELLED` → 409；`DIRECTOR_NOT_FOUND` / `DIRECTOR_SHOT_NOT_FOUND` / `DIRECTOR_ASSET_NOT_FOUND` → 404；

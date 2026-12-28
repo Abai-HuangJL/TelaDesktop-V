@@ -557,7 +557,8 @@ class PromptService:
     ) -> dict[str, Any]:
         from . import director_prompt
 
-        messages = director_prompt.build_stage_messages(stage, payload)
+        base_messages = director_prompt.build_stage_messages(stage, payload)
+        messages = base_messages
         streaming = stage in {"outline", "script"}
         stage_noun = "剧本" if stage == "script" else "大纲"
         best: tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], ChatResult] | None = None
@@ -597,13 +598,39 @@ class PromptService:
                     started=started,
                 )
                 on_delta = stream_delta
-            result = self._director_stage_chat(
-                provider,
-                messages,
-                config,
-                on_delta=on_delta,
-                thinking_level=thinking_level,
-            )
+            try:
+                result = self._director_stage_chat(
+                    provider,
+                    messages,
+                    config,
+                    on_delta=on_delta,
+                    thinking_level=thinking_level,
+                )
+            except LlmError as exc:
+                detail = str(getattr(exc, "detail", "") or "")
+                if (
+                    attempt < 2
+                    and stage in {"outline", "script"}
+                    and "finish_reason=length" in detail
+                ):
+                    messages = [
+                        *base_messages,
+                        {
+                            "role": "user",
+                            "content": director_prompt.compact_retry_instruction(stage, reason="length"),
+                        },
+                    ]
+                    if streaming:
+                        self._director_stream(
+                            payload,
+                            stage,
+                            request_id,
+                            "phase",
+                            message="上一次输出达到长度上限，改为更短结构重试…",
+                            started=started,
+                        )
+                    continue
+                raise
             if streaming:
                 flush("reasoning")
                 flush("content")
@@ -615,6 +642,29 @@ class PromptService:
                 best = (data, defects, warnings, result)
             if data is not None and not defects:
                 break
+            if data is None and attempt < 2 and stage in {"outline", "script"}:
+                reason = "length" if result.finish_reason == "length" else ""
+                messages = [
+                    *base_messages,
+                    {
+                        "role": "user",
+                        "content": director_prompt.compact_retry_instruction(stage, reason=reason),
+                    },
+                ]
+                if streaming:
+                    self._director_stream(
+                        payload,
+                        stage,
+                        request_id,
+                        "phase",
+                        message=(
+                            "上一次输出被截断，改为更短结构重试…"
+                            if reason
+                            else "上一次输出不是有效 JSON，改为更短结构重试…"
+                        ),
+                        started=started,
+                    )
+                continue
             if streaming:
                 self._director_stream(
                     payload,
