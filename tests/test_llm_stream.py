@@ -109,6 +109,50 @@ def test_outline_streams_phase_reasoning_content_and_done(tmp_path: Path) -> Non
     assert events[-1]["message"] == "大纲生成完成"
 
 
+def test_script_streams_phase_content_and_done(tmp_path: Path) -> None:
+    settings = SettingsStore(tmp_path / "config" / "settings.json")
+    settings.update(
+        {
+            "promptAssistant": {
+                "provider": "cloud",
+                "cloud": {"baseUrl": "https://example/v1", "model": "m", "maxTokens": 4096, "timeoutS": 180},
+            }
+        }
+    )
+    bus = EventBus()
+    script = json.dumps(
+        {
+            "episodes": [
+                {"index": 1, "scenes": [{"index": 1, "slug": "door", "conflict": "fear", "text": "A: Look."}]}
+            ],
+            "segments": [
+                {"index": 1, "episode": 1, "scene": 1, "function": "hook", "durationS": 6, "hook": "A looks"}
+            ],
+        },
+        ensure_ascii=False,
+    )
+    cloud = StreamingCloud(script, reasoning="think first")
+    service = PromptService(settings, _Secrets(), bus, cloud=cloud, local=None, cache_dir=tmp_path / "cache")
+    result = service.generate_director_stage(
+        {
+            "stage": "script",
+            "thinking": "low",
+            "project": {"id": "dr-2", "title": "House", "entry": "idea", "g0": {"aspect": "9:16"}},
+        }
+    )
+    assert result["data"]["episodes"][0]["scenes"][0]["slug"] == "door"
+    events = [event.data for event in bus.history() if event.type == "director.stream"]
+    kinds = [event["kind"] for event in events]
+    assert kinds[:2] == ["start", "phase"]
+    assert "reasoning" in kinds and "content" in kinds
+    assert kinds[-1] == "done"
+    assert all(event["projectId"] == "dr-2" and event["stage"] == "script" for event in events)
+    assert events[0]["thinking"] == "low"
+    assert events[-1]["message"] == "剧本生成完成"
+    content = "".join(event.get("text", "") for event in events if event["kind"] == "content")
+    assert "episodes" in content
+
+
 class _Secrets:
     def llm_api_key(self) -> str:
         return "sk-test"

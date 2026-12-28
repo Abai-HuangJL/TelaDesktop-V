@@ -379,7 +379,8 @@ class PromptService:
         self._active_id = request_id
         self._cancel = threading.Event()
         started = time.perf_counter()
-        streaming = stage == "outline"
+        streaming = stage in {"outline", "script"}
+        stage_noun = "剧本" if stage == "script" else "大纲"
         thinking_level = normalize_thinking_level(payload.get("thinking"))
         if streaming:
             self._director_stream(
@@ -416,7 +417,7 @@ class PromptService:
                     stage,
                     request_id,
                     "done",
-                    message="大纲生成完成",
+                    message=f"{stage_noun}生成完成",
                     meta=result.get("meta") if isinstance(result, dict) else None,
                     started=started,
                 )
@@ -557,7 +558,8 @@ class PromptService:
         from . import director_prompt
 
         messages = director_prompt.build_stage_messages(stage, payload)
-        streaming = stage == "outline"
+        streaming = stage in {"outline", "script"}
+        stage_noun = "剧本" if stage == "script" else "大纲"
         best: tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], ChatResult] | None = None
         defects: list[dict[str, Any]] = []
         attempts = 0
@@ -591,7 +593,7 @@ class PromptService:
                     stage,
                     request_id,
                     "phase",
-                    message=f"第 {attempts} 次生成大纲…",
+                    message=f"第 {attempts} 次生成{stage_noun}…",
                     started=started,
                 )
                 on_delta = stream_delta

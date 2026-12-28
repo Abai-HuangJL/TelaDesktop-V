@@ -1076,7 +1076,7 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
   `forest-laoli-h3/scripts/h3_lint.py` 负责，P2 接入（设置里指定脚本路径，`run_capture --json`）。
 - 阶段状态：`idle / ready / running / done / confirmed / failed / stale`；上游改动把下游标 `stale`。
 - SSE：`director.state`，载荷 `{projectId, stage, status, message, jobId, shotIndex, progress}`。
-- SSE：`director.stream`，仅大纲阶段（`stage="outline"`）。载荷
+- SSE：`director.stream`，大纲与剧本阶段（`stage="outline"` / `"script"`）。载荷
   `{projectId, stage, requestId, kind, text?, message?, detail?, meta?, elapsedMs?, thinking?}`：
   `start` / `phase`（阶段进度）/ `reasoning`（模型推理增量）/ `content`（大纲 JSON 增量）/
   `done` / `error`；`start` 携带本次实际思考强度 `thinking`。前端累积显示「思考过程」与「生成结果」；
@@ -1088,7 +1088,7 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
   `enable_thinking=true` + `reasoning_budget_tokens`（1024 / 4096 / 8192，且不超过阶段 token 上限的一半）。
   云端 provider：发送 `reasoning_effort`（`off` → `none`，其余同名），并同时尝试
   `enable_thinking` / `chat_template_kwargs.enable_thinking`（禁用或启用）；端点返回 400/422 时
-  先去掉模板开关、再去掉 `reasoning_effort` 重试。仅大纲阶段把以上设置以 SSE 流式展示；
+  先去掉模板开关、再去掉 `reasoning_effort` 重试。大纲与剧本阶段把以上设置以 SSE 流式展示；
   其它阶段同样生效但非流式返回。`POST …/llm/cancel` 可中断当前 LLM 阶段。
   只有没有活动 LLM 请求（例如资产图生成线程不在调用模型）时 `{cancelled:false}`。
 - 错误码：`DIRECTOR_*` 默认 400；`DIRECTOR_BUSY` / `DIRECTOR_LLM_BUSY` / `DIRECTOR_RENDER_LOCKED` /

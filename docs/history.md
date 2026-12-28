@@ -141,7 +141,7 @@
 > 发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希；`dist\` 仅留安装包（免安装目录已按脚本移除）。
 > `build.ps1` / `installer\installer.nsi` 的 UTF-8 BOM 复核仍在（`EF BB BF`）。**未发布** GitHub Release。
 >
-> **构建记录（2026-12-29，`0.21.0`，导演台完善后重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0` 完整流水线通过（前端、PyInstaller 47.7 MB、冒烟、NSIS）；冒烟健康检查通过（引擎未激活 / installable，RTX 5090 / 驱动 621.47）。产物：`dist\TelaDesktop-Setup-0.21.0.exe` **24,426,052 B**，SHA256 `3B03982EC3B69D41639596C81AF89BFC91C5EF80F699FBB28758735D2986A538`，FileVersion/ProductVersion `0.21.0`；发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希。
+> **构建记录（2026-12-29，`0.21.0`，导演台完善与剧本流式后重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0` 完整流水线通过（前端、PyInstaller 47.7 MB、冒烟、NSIS）；冒烟健康检查通过（引擎未激活 / installable，RTX 5090 / 驱动 621.47）。产物：`dist\TelaDesktop-Setup-0.21.0.exe` **24,419,923 B**，SHA256 `3A615D496CA89481B15DD253599938D8EEB8F77BDEDB768C5ED92B156461942D`，FileVersion/ProductVersion `0.21.0`；发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希。
 >
 > **UI/UX 优化与大纲流式（2026-12-28，同版本）**：按 `ui-ux-pro-max` 做了一轮导演台视觉 / 交互重构：
 > 创建页入口改为 100% 等宽分段选项卡（`role=tablist`）；「一句话创意」升级为多行 `textarea`；
@@ -189,7 +189,10 @@
 > “可换用本地模型 llama.cpp”不准确（本来就在本地）。实测该模板还要求 `reasoning_budget_tokens=0`：
 > 同样的关闭请求加预算 0 后推理 0 字符、内容 54 字符，而不加预算时推理 1,461 字符；因此本地关闭改为
 > 始终发送预算 0（不再移除预算），并同步修改警告文案为按实际模型服务说明，不再误导切换通道。
-> 全量 **1670 passed**。
+> ④ 剧本阶段接入 `director.stream`：链 1「生成剧本」与链 2「剧本体检」都在生成时显示双栏流式面板，
+> 右栏实时输出 JSON；`generate_director_stage` / `_run_director_json` 的流式阶段扩展为 outline + script，
+> 完成消息按阶段输出「大纲生成完成 / 剧本生成完成」，链 2 标题为「正在体检剧本 / 剧本体检完成」；
+> SSE 阶段校验不变（`stage="script"`）。全量 **1671 passed**（新增 `test_script_streams_phase_content_and_done`）。
 
 ## 0.20.0 图像 / 视频超分（2026-12-27）
 

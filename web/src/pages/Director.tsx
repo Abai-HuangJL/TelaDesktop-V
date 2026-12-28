@@ -112,7 +112,7 @@ export function DirectorPage({
   const project = projectQuery.data?.project;
   const options = optionsQuery.data;
   const stream = useDirectorStream();
-  const streamHere = stream.projectId === projectId && stream.stage === "outline";
+  const streamHere = stream.projectId === projectId && stream.stage === stage;
 
   const act = useMutation({
     mutationFn: (fn: () => Promise<unknown>) => fn(),
@@ -228,6 +228,16 @@ export function DirectorPage({
       },
     });
   };
+  const generateScript = () => {
+    useDirectorStream.getState().begin(projectId, "script", thinkingLevel);
+    act.mutate(() => api.directorStage(projectId, "script", { thinking: thinkingLevel }), {
+      onSuccess: () => useDirectorStream.getState().finish(),
+      onError: (error) => {
+        if (isCancelled(error)) useDirectorStream.getState().reset();
+        else useDirectorStream.getState().finish(errorText(error));
+      },
+    });
+  };
   const streamShowsReasoning = (stream.thinkingLevel || thinkingLevel) !== "off";
   let modelService: {
     kind: "local" | "cloud" | "off";
@@ -265,6 +275,93 @@ export function DirectorPage({
       };
     }
   }
+
+  const streamNoun = stage === "script" ? "剧本" : "大纲";
+  const scriptCheckStreaming = stage === "script" && project.entry === "script";
+  const streamRunningLabel = scriptCheckStreaming ? "正在体检剧本" : `正在生成${streamNoun}`;
+  const streamDoneLabel = scriptCheckStreaming ? "剧本体检完成" : `${streamNoun}已生成`;
+  const streamFailedLabel = scriptCheckStreaming ? "剧本体检失败" : `${streamNoun}生成失败`;
+  const streamIdleLabel = scriptCheckStreaming ? "剧本体检" : streamNoun;
+  const streamRetryLabel = scriptCheckStreaming ? "剧本体检" : `生成${streamNoun}`;
+  const streamWaitingLabel = scriptCheckStreaming ? "等待模型输出体检 JSON…" : `等待模型输出${streamNoun} JSON…`;
+  const streamPanel =
+    streamHere && stream.status !== "idle" ? (
+      <section
+        className={`director-stream is-${stream.status}`}
+        aria-live="polite"
+        aria-busy={stream.status === "streaming"}
+      >
+        <header className="director-stream-head">
+          <div className="row gap-2">
+            {stream.status === "streaming" ? (
+              <Spinner size={14} />
+            ) : (
+              <span className={`director-stream-dot is-${stream.status}`} aria-hidden />
+            )}
+            <strong>
+              {stream.status === "streaming"
+                ? streamRunningLabel
+                : stream.status === "done"
+                  ? streamDoneLabel
+                  : stream.status === "failed"
+                    ? streamFailedLabel
+                    : streamIdleLabel}
+            </strong>
+            {stream.elapsedMs > 0 && (
+              <span className="muted small tabular">{Math.round(stream.elapsedMs / 100) / 10} s</span>
+            )}
+          </div>
+          {stream.phase && (
+            <span className="muted small" role="status">
+              {stream.phase}
+            </span>
+          )}
+        </header>
+        <div className="director-stream-grid">
+          <div className="director-stream-pane">
+            <div className="director-stream-pane-head">
+              <strong>{streamShowsReasoning ? "思考过程" : "阶段进度"}</strong>
+              <span className="muted small">
+                {streamShowsReasoning ? (stream.thinking ? "模型推理" : "阶段进度") : "关闭思考"}
+              </span>
+            </div>
+            <StreamText
+              text={
+                streamShowsReasoning
+                  ? stream.thinking || stream.phases.join("\n") || stream.phase
+                  : stream.phases.join("\n") || stream.phase
+              }
+              placeholder="等待模型推理或阶段进度…"
+            />
+          </div>
+          <div className="director-stream-pane">
+            <div className="director-stream-pane-head">
+              <strong>生成结果</strong>
+              <span className="muted small">实时输出</span>
+            </div>
+            <StreamText
+              text={stream.content}
+              placeholder={stream.status === "streaming" ? streamWaitingLabel : "暂无输出"}
+            />
+          </div>
+        </div>
+        {!streamShowsReasoning && stream.thinking && (
+          <InlineAlert tone="warn" title="模型仍返回了推理内容">
+            {llmStatus?.provider === "local" && modelService
+              ? `本次已选择「关闭思考」，并向本地模型 ${modelService.model} 发送了预算 0，但模型仍返回了推理内容；该模型的对话模板可能不支持关闭思考。`
+              : llmStatus?.provider === "cloud" && modelService
+                ? `本次已选择「关闭思考」，云端端点（${modelService.model}）仍返回了推理内容；该端点可能不支持关闭思考或忽略了该参数。`
+                : "本次已选择「关闭思考」，但模型仍返回了推理内容；当前模型服务可能不支持关闭思考。"}{" "}
+            推理内容已折叠，仅显示阶段进度。
+          </InlineAlert>
+        )}
+        {stream.status === "failed" && (
+          <InlineAlert tone="danger" title="生成失败">
+            {stream.error || `模型没有返回可用的${streamNoun}。`} 可修改输入或点击「{streamRetryLabel}」重试。
+          </InlineAlert>
+        )}
+      </section>
+    ) : null;
 
   return (
     <div className="page">
@@ -485,83 +582,7 @@ export function DirectorPage({
         <Card>
           <CardBody>
             <h2>大纲</h2>
-            {streamHere && stream.status !== "idle" && (
-              <section
-                className={`director-stream is-${stream.status}`}
-                aria-live="polite"
-                aria-busy={stream.status === "streaming"}
-              >
-                <header className="director-stream-head">
-                  <div className="row gap-2">
-                    {stream.status === "streaming" ? (
-                      <Spinner size={14} />
-                    ) : (
-                      <span className={`director-stream-dot is-${stream.status}`} aria-hidden />
-                    )}
-                    <strong>
-                      {stream.status === "streaming"
-                        ? "正在生成大纲"
-                        : stream.status === "done"
-                          ? "大纲已生成"
-                          : stream.status === "failed"
-                            ? "大纲生成失败"
-                            : "大纲"}
-                    </strong>
-                    {stream.elapsedMs > 0 && (
-                      <span className="muted small tabular">{Math.round(stream.elapsedMs / 100) / 10} s</span>
-                    )}
-                  </div>
-                  {stream.phase && (
-                    <span className="muted small" role="status">
-                      {stream.phase}
-                    </span>
-                  )}
-                </header>
-                <div className="director-stream-grid">
-                  <div className="director-stream-pane">
-                    <div className="director-stream-pane-head">
-                      <strong>{streamShowsReasoning ? "思考过程" : "阶段进度"}</strong>
-                      <span className="muted small">
-                        {streamShowsReasoning ? (stream.thinking ? "模型推理" : "阶段进度") : "关闭思考"}
-                      </span>
-                    </div>
-                    <StreamText
-                      text={
-                        streamShowsReasoning
-                          ? stream.thinking || stream.phases.join("\n") || stream.phase
-                          : stream.phases.join("\n") || stream.phase
-                      }
-                      placeholder="等待模型推理或阶段进度…"
-                    />
-                  </div>
-                  <div className="director-stream-pane">
-                    <div className="director-stream-pane-head">
-                      <strong>生成结果</strong>
-                      <span className="muted small">实时输出</span>
-                    </div>
-                    <StreamText
-                      text={stream.content}
-                      placeholder={stream.status === "streaming" ? "等待模型输出大纲 JSON…" : "暂无输出"}
-                    />
-                  </div>
-                </div>
-                {!streamShowsReasoning && stream.thinking && (
-                  <InlineAlert tone="warn" title="模型仍返回了推理内容">
-                    {llmStatus?.provider === "local" && modelService
-                      ? `本次已选择「关闭思考」，并向本地模型 ${modelService.model} 发送了预算 0，但模型仍返回了推理内容；该模型的对话模板可能不支持关闭思考。`
-                      : llmStatus?.provider === "cloud" && modelService
-                        ? `本次已选择「关闭思考」，云端端点（${modelService.model}）仍返回了推理内容；该端点可能不支持关闭思考或忽略了该参数。`
-                        : "本次已选择「关闭思考」，但模型仍返回了推理内容；当前模型服务可能不支持关闭思考。"}{" "}
-                    推理内容已折叠，仅显示阶段进度。
-                  </InlineAlert>
-                )}
-                {stream.status === "failed" && (
-                  <InlineAlert tone="danger" title="生成失败">
-                    {stream.error || "模型没有返回可用的大纲。"} 可修改输入或点击「生成大纲」重试。
-                  </InlineAlert>
-                )}
-              </section>
-            )}
+            {streamPanel}
             {project.outline ? (
               <OutlineView outline={project.outline} />
             ) : (
@@ -591,6 +612,7 @@ export function DirectorPage({
         <Card>
           <CardBody>
             <h2>剧本</h2>
+            {streamPanel}
             {project.entry === "script" && (
               <InlineAlert tone={project.scriptCheck.status === "skipped" ? "warn" : "info"} title="剧本体检">
                 {project.scriptCheck.status === "skipped"
@@ -610,7 +632,7 @@ export function DirectorPage({
                 variant="primary"
                 loading={act.isPending}
                 disabled={!canStage("script")}
-                onClick={() => call(() => api.directorStage(projectId, "script", { thinking: thinkingLevel }))}
+                onClick={generateScript}
               >
                 {project.entry === "script" ? "剧本体检" : "生成剧本"}
               </Button>
