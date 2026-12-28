@@ -47,10 +47,10 @@
 > 测试：`tests/test_director_store.py`、`test_director_prompt.py`、`test_director_lint.py`、
 > `test_directorspec.py`、`test_directorservice.py`、`test_director_skill.py`、`test_prompts_director.py`、
 > `test_api_director.py`、`test_paths.py`、`test_config.py`，以及 `test_prompt_h3.py` / `test_mvmedia.py` /
-> `test_route_targets.py` 的追加。`pytest`（全量）**1650 passed**；`tsc --noEmit` 0 error；
+> `test_route_targets.py` 的追加。`pytest`（全量）**1660 passed**（含真机验收修复新增的 10 条回归）；`tsc --noEmit` 0 error；
 > `pnpm build` 通过（1809 modules，bundle `index-BA4cXyv2.js` 1,029.01 kB / `index-BEw5Ahq_.css` 138.98 kB）；
 > `python -m app.main --smoke-test` 通过（`version 0.21.0`，本会话用 `TELA_DATA_DIR=.tmp\smoke-data`）。
-> 真机验收未做（本机未确认 Ideogram 4.6 权重与 H3 检查点齐备），**未执行** `build.ps1` 打包、NSIS 安装包与 GitHub Release。
+> **未执行** `build.ps1` 打包、NSIS 安装包与 GitHub Release。
 >
 > 文件：`app/director.py`、`app/director_prompt.py`、`app/director_lint.py`、`app/directorspec.py`、
 > `app/directorservice.py`、`app/prompt_h3.py`、`app/prompts.py`、`app/mvmedia.py`、`app/paths.py`、
@@ -58,6 +58,67 @@
 > `web/src/lib/router.ts`、`web/src/lib/api.ts`、`web/src/lib/types.ts`、`web/src/lib/useEvents.ts`、
 > `web/src/App.tsx`、`web/src/components/Sidebar.tsx`、`web/src/styles.css`、`resources/skills/forest-laoli-h3/`、
 > `resources/skills/director-contract/`，以及测试与文档。
+>
+> **真机验收（2026-12-28，RTX 5090）**：tela 0.6.1 外部引擎（`F:\Workspace\tela-windows-x86_64-cu134-0.6.1\bin`，
+> 通过 `--engine-dir` / `EngineManager(external_dir=…)`）；模型主根 `F:\Workspace\tela-models` +
+> ComfyUI 只读根 `E:\Workspace\ComfyUI\models`（Ideogram 4.6 bf16、Qwen3-VL-8B、Flux.2 VAE）；
+> 提示词助手走**本地 llama.cpp + Qwen3.5-9B Q5_K_XL**（`ctxSize=32768`，未设云端 Key）；
+> 数据目录 `.tmp\director-accept`，输出 `.tmp\director-accept\output`。用应用自己的
+> `AppContext` + `TestClient` 走 HTTP 面（`create_app` / `DirectorService` / 真 `JobRunner`），
+> 链 2（已有剧本）项目 `dr-20261228-204545-899-001`《门后的灯》。验收时为了缩短渲染，
+> **手工把分镜从 4 段裁成 2 段、并把两段正文改到词数预算内**（见下方人工步骤），这是测试数据准备，
+> 不属于代码路径。
+>
+> 结果：script 阶段 13–20 s、`scriptCheck.status=done`；assets 抽出 4 个资产
+> （2 帧锚 + 角色 + 场景）；Ideogram 4.6 4 张全部成功（bf16 + Qwen3-VL-8B 绝对路径编码器），
+> RelayVSR ×2 后 2112×3776（7.97 MP，帧锚 / 场景）与 3264×2432（7.94 MP，角色 4:3）；
+> shots 切分 32 s；compile 每段 27 s 左右（一次带 lint 驱动重试）；validate 0 block
+> （warn：两段正文 78 / 91 词 > 70）。渲染：`ref2va-multi` + `Minimax-h3_Singularity_ref2va_v3_int8`
+> + `pika_h3_..._ref2va` LoRA，0.5 MP + SelfLift `5+3 / 2×`，段 1（6 s，生成 175 帧 / 保留 144 帧）、
+> 段 2（8 s，生成 226 帧 / 保留 192 帧）；截帧均保留 H3 内嵌音轨（AAC），
+> `concat_shots(keep_audio=True)` 合成 1088×1856 / 24 fps / 337 帧 / 14.04 s / AAC 的
+> `final\门后的灯.mp4`（7.92 MB）。投喂包导出 4 个文件（2 段 txt + 图槽表 + 清单），
+> `清单.json` 的 `resolution` 修正后为 `1088x1856`。6 s 段 H3 渲染约 7 分钟（首次），
+> 8 s 段在同一进程内更快；整轮验收用时约 40 分钟（含 LLM 阶段与出图）。
+>
+> **真机验收发现并修复（提交 `fix(director): 真机验收修复…`）**：
+> 1. `DirectorService.generate_stage` 没把 `stage` 写进 payload → 所有 LLM 阶段报
+>    「未知的导演阶段」；补 `stage` 并加回归。
+> 2. 链 2 剧本阶段模型未返回 `check` 时 `scriptCheck` 永远 idle；现在默认落
+>    `{status: done, by: llm, issues: []}`。
+> 3. 资产阶段模型用 `characters/scenes/props` 分桶或裸数组返回时被当成空；现兼容分桶 / 裸数组，
+>    并在空资产时给出 `DIRECTOR_ASSETS_EMPTY`（此前 0 defects 却 0 资产，阶段误判成功）。
+> 4. `build_asset_spec` 不选 Ideogram checkpoint / Qwen3-VL-8B 文本编码器 → 实跑报
+>    `JOB_TEXT_ENCODER_MISSING`（模型位于 ComfyUI `text_encoders/qwen/` 子目录，不会被自动发现）；
+>    现在从扫描目录取 `ideogram4` 与 `qwen3vl_8b` 条目传绝对路径。
+> 5. `AppContext` 没有把 `ideogram_ready` / `upscaler_provider` 接给 `DirectorService` →
+>    `DIRECTOR_IDEOGRAM_UNAVAILABLE` 且超分回调为空（`/api/director/options` 却显示 ready）；
+>    现在两个回调都从 `models.scan()` 推导，并加 API 测试。
+> 6. `start_assets` 不把 assets 阶段置 running；失败资产每轮都被当成 pending 无限重试；
+>    现在只处理 `pending`（启动时把遗留 `rendering` 复位），任一失败则阶段 `failed`。
+> 7. PATCH 资产 / 空间会把上游 `script` 也标 stale；现按最早受影响阶段分级，
+>    只把该阶段置 `ready`、下游置 `stale`。
+> 8. 编译路径把 `prompt_h3.finalize` 返回的字符串 defects 传给
+>    `repair_instruction`（按 dict 取 `.get`）→ `AttributeError`；修复为兼容字符串并区分
+>    JSON / 纯提示词的修复措辞。
+> 9. `director_lint` 只认「独占一行」的字段头（编译输出是 `subject_definitions: …` 行内形式）、
+>    把 `[Shot 1]` 前的引子句误判为「首镜带前置文字」、词数按整段正文而非按镜统计；
+>    现在兼容行内头、按镜统计（>100 block / >70 warn）、新增 `At 0.0s` 非 `MM:SS.mmm`
+>    时间戳拦截。
+> 10. 编译重试只看 `prompt_h3` defects，过长的正文直到确认阶段才被机检拦下；
+>     现在把 `director_lint` 的 block 项并入编译重试。
+> 11. 引擎原始产物与 trim 目标共用 `shots/shot_00N.mp4`，ffmpeg 读写同一文件失败；
+>     现在引擎写 `raw/`、截帧写 `shots/`，并捕获 trim 异常把该段标 failed（不再让整条线程崩）。
+> 12. 投喂包 `清单.json` 的 `resolution` 写死 `720P`；现按 `dimensions_for(aspect, megapixels)`
+>     × SelfLift 倍率算出实际尺寸。
+>
+> **人工步骤（仅测试数据）**：分镜由 4 段裁为 2 段（`shots = shots[:2]`）；两段正文由
+> 102 / 142 词手工压到 78 / 91 词以通过 H3 单镜 ≤100 词硬门。说明本地 9B 模型倾向于写
+> 超长镜行，编译阶段的 lint 驱动重试最多 3 次仍可能略超预算，需要用户在提示词阶段手动精简
+> （与设计「提示词可编辑」一致）。
+>
+> 未做：4 段全量渲染、链 1（一句话创意）真机全链（本次走链 2；链 1 的 outline 阶段仅在
+> 单元测试与本地 LLM 冒烟中覆盖）、`build.ps1` 打包与安装包。
 
 ## 0.20.0 图像 / 视频超分（2026-12-27）
 
