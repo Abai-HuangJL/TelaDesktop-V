@@ -50,7 +50,7 @@
 > `test_route_targets.py` 的追加。`pytest`（全量）**1660 passed**（含真机验收修复新增的 10 条回归）；`tsc --noEmit` 0 error；
 > `pnpm build` 通过（1809 modules，bundle `index-BA4cXyv2.js` 1,029.01 kB / `index-BEw5Ahq_.css` 138.98 kB）；
 > `python -m app.main --smoke-test` 通过（`version 0.21.0`，本会话用 `TELA_DATA_DIR=.tmp\smoke-data`）。
-> **未执行** `build.ps1` 打包、NSIS 安装包与 GitHub Release。
+> 已执行 `build.ps1 -Version 0.21.0` 完整打包（见下方构建记录）；**未发布** GitHub Release。
 >
 > 文件：`app/director.py`、`app/director_prompt.py`、`app/director_lint.py`、`app/directorspec.py`、
 > `app/directorservice.py`、`app/prompt_h3.py`、`app/prompts.py`、`app/mvmedia.py`、`app/paths.py`、
@@ -118,7 +118,7 @@
 > （与设计「提示词可编辑」一致）。
 >
 > 未做：4 段全量渲染、链 1（一句话创意）真机全链（本次走链 2；链 1 的 outline 阶段仅在
-> 单元测试与本地 LLM 冒烟中覆盖）、`build.ps1` 打包与安装包。
+> 单元测试与本地 LLM 冒烟中覆盖）。
 >
 > **分段帧数逻辑调整（2026-12-28，同版本）**：导演台不再复用 `mv.shot_frames`。渲染帧数改由
 > 实际时长直接计算：`directorspec.render_frames(durationS)` = `round(24 × durationS)` 向上吸到 H3
@@ -130,6 +130,16 @@
 > 上文真机验收记录的 175 / 226 帧与 14.04 s 成片为调整前数据。引擎原始产物仍写 `raw/`，截帧写 `shots/`。
 > 测试：`test_directorspec.py` 的 `test_director_frames_follow_the_actual_duration`（6 / 6.5 / 7 / 8 s），
 > `test_directorservice.py` 断言 spec frames 与 `generationFrames` / `keepFrames` 同值；全量 **1661 passed**。
+>
+> **构建记录（2026-12-28，`0.21.0`）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0`
+> 完整流水线通过（直接 `.\build.ps1` 被 PowerShell 执行策略 `AuthorizationManager check failed` 拦截；当前 shell
+> 没有 `pwsh`）。步骤：版本校验（app / web / 安装包一致）→ `build\version_info.txt` → 前端 → PyInstaller
+> （`dist\TelaDesktop` 47.7 MB）→ `--smoke-test`（HTTP 健康检查通过，pid 19128，引擎未激活 / installable，
+> RTX 5090 / 驱动 621.47）→ NSIS。产物：
+> `dist\TelaDesktop-Setup-0.21.0.exe` **24,411,184 B**，SHA256
+> `D7CE40BCDC42BD4F34F75CA305A1D124FD1EE6A0B9A8B7507773E900695C161C`，FileVersion/ProductVersion `0.21.0`；
+> 发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希；`dist\` 仅留安装包（免安装目录已按脚本移除）。
+> `build.ps1` / `installer\installer.nsi` 的 UTF-8 BOM 复核仍在（`EF BB BF`）。**未发布** GitHub Release。
 
 ## 0.20.0 图像 / 视频超分（2026-12-27）
 
