@@ -201,6 +201,7 @@ def test_chat_retries_without_reasoning_effort_when_rejected(tmp_path: Path) -> 
     client = SequenceClient(
         [
             FakeResponse(400, {"error": "unknown field reasoning_effort"}),
+            FakeResponse(400, {"error": "unknown field reasoning_effort"}),
             FakeResponse(
                 200,
                 {
@@ -211,10 +212,18 @@ def test_chat_retries_without_reasoning_effort_when_rejected(tmp_path: Path) -> 
         ]
     )
     provider = CloudProvider(settings, secrets, client_factory=lambda: client)
-    result = provider.chat([{"role": "user", "content": "hi"}], reasoning_effort="high")
+    result = provider.chat(
+        [{"role": "user", "content": "hi"}],
+        reasoning_effort="none",
+        enable_thinking=False,
+    )
     assert result.content == "ok"
-    assert client.requests[0]["json"]["reasoning_effort"] == "high"
-    assert "reasoning_effort" not in client.requests[1]["json"]
+    assert client.requests[0]["json"]["reasoning_effort"] == "none"
+    assert client.requests[0]["json"]["enable_thinking"] is False
+    assert client.requests[0]["json"]["chat_template_kwargs"] == {"enable_thinking": False}
+    assert client.requests[1]["json"]["reasoning_effort"] == "none"
+    assert "enable_thinking" not in client.requests[1]["json"]
+    assert "reasoning_effort" not in client.requests[2]["json"]
 
 
 def test_env_key_wins_over_file(tmp_path: Path, monkeypatch) -> None:

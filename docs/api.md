@@ -1046,7 +1046,8 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
 | POST | `/api/director/projects/{id}/stages/{name}/reopen` | 打回重开，下游标 `stale` |
 | PATCH | `/api/director/projects/{id}/render-settings` | 改 `checkpoint/quantDit/aspect/megapixels/lora/sampler/steps/selfLift`；有分镜成功后 `DIRECTOR_RENDER_LOCKED` |
 | POST | `/api/director/projects/{id}/render` | 后台：逐段 `ref2va-multi` → 截帧 → `concat_shots(keep_audio=True)` 合成 |
-| POST | `/api/director/projects/{id}/stop` | 取消当前任务并停止后续提交 |
+| POST | `/api/director/projects/{id}/llm/cancel` | 取消正在进行的 LLM 阶段（大纲/剧本/分镜/编译）；阶段状态恢复为此前状态；没有活动 LLM 请求时返回 `{cancelled:false}` |
+| POST | `/api/director/projects/{id}/stop` | 取消当前渲染任务并停止后续提交 |
 | POST | `/api/director/projects/{id}/shots/{index}/regenerate` | 单段重跑 |
 | POST | `/api/director/projects/{id}/merge` | 重新合成成片 |
 | POST | `/api/director/projects/{id}/reset-render` | 清渲染结果并解锁参数 |
@@ -1076,15 +1077,20 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
 - 阶段状态：`idle / ready / running / done / confirmed / failed / stale`；上游改动把下游标 `stale`。
 - SSE：`director.state`，载荷 `{projectId, stage, status, message, jobId, shotIndex, progress}`。
 - SSE：`director.stream`，仅大纲阶段（`stage="outline"`）。载荷
-  `{projectId, stage, requestId, kind, text?, message?, detail?, meta?, elapsedMs?}`：
+  `{projectId, stage, requestId, kind, text?, message?, detail?, meta?, elapsedMs?, thinking?}`：
   `start` / `phase`（阶段进度）/ `reasoning`（模型推理增量）/ `content`（大纲 JSON 增量）/
-  `done` / `error`；前端累积显示「思考过程」与「生成结果」。
+  `done` / `error`；`start` 携带本次实际思考强度 `thinking`。前端累积显示「思考过程」与「生成结果」；
+  思考强度为 `off` 时左栏只显示阶段进度，若模型仍返回推理则折叠并提示端点未接受关闭设置。
 - 思考强度：项目级 `llm.thinking`（`off | low | medium | high`，默认 `off`，PATCH 改）作用于导演台
   全部 LLM 阶段（大纲 / 剧本 / 资产抽取 / 分镜 / 编译）；各阶段请求体也接受同名 `thinking` 覆盖。
-  本地 provider：`off` → `chat_template_kwargs.enable_thinking=false`；`low/medium/high` →
-  `enable_thinking=true` + `reasoning_budget_tokens`（1024 / 4096 / 8192，且不超过阶段 token 上限的一半）。
-  云端 provider：发送 `reasoning_effort`（`off` → `none`，其余同名）；端点返回 400/422 时自动去掉该字段
-  重试一次。仅大纲阶段把以上设置以 SSE 流式展示；其它阶段同样生效但非流式返回。
+  本地 provider：`off` → `chat_template_kwargs.enable_thinking=false` + `reasoning_effort=none`
+  （并移除预算）；`low/medium/high` → `enable_thinking=true` + `reasoning_budget_tokens`
+  （1024 / 4096 / 8192，且不超过阶段 token 上限的一半）。
+  云端 provider：发送 `reasoning_effort`（`off` → `none`，其余同名），并同时尝试
+  `enable_thinking` / `chat_template_kwargs.enable_thinking`（禁用或启用）；端点返回 400/422 时
+  先去掉模板开关、再去掉 `reasoning_effort` 重试。仅大纲阶段把以上设置以 SSE 流式展示；
+  其它阶段同样生效但非流式返回。`POST …/llm/cancel` 可中断当前 LLM 阶段。
+  只有没有活动 LLM 请求（例如资产图生成线程不在调用模型）时 `{cancelled:false}`。
 - 错误码：`DIRECTOR_*` 默认 400；`DIRECTOR_BUSY` / `DIRECTOR_LLM_BUSY` / `DIRECTOR_RENDER_LOCKED` /
   `DIRECTOR_CANCELLED` → 409；`DIRECTOR_NOT_FOUND` / `DIRECTOR_SHOT_NOT_FOUND` / `DIRECTOR_ASSET_NOT_FOUND` → 404；
   `DIRECTOR_FFMPEG_FAILED` / `DIRECTOR_FFMPEG_TIMEOUT` → 502。

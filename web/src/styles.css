@@ -10243,6 +10243,12 @@ html[data-reduce-motion="true"] *::after {
 .director-head-meta p {
   margin: 0;
 }
+.director-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
 .director-thinking {
   display: inline-flex;
   align-items: center;

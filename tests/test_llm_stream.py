@@ -105,6 +105,7 @@ def test_outline_streams_phase_reasoning_content_and_done(tmp_path: Path) -> Non
     assert reasoning == "先定钩子，再排集。"
     assert "logline" in content
     assert all(event["projectId"] == "dr-1" and event["stage"] == "outline" for event in events)
+    assert events[0]["thinking"] == "high"
     assert events[-1]["message"] == "大纲生成完成"
 
 

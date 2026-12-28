@@ -9,6 +9,7 @@ from app import directorservice, mvmedia
 from app.director import DirectorError, DirectorStore
 from app.directorservice import DirectorService
 from app.directorspec import render_frames
+from app.llm_common import LlmError
 
 
 class FakeJobs:
@@ -321,6 +322,64 @@ def test_generate_stage_passes_the_stage_name_to_the_prompt_service(tmp_path: Pa
     assert prompts.payloads[0]["thinking"] == "high"
     assert result["stage"] == "script"
     assert result["project"]["scriptCheck"]["status"] == "done"
+
+
+def test_cancelled_llm_stage_restores_previous_status(tmp_path: Path) -> None:
+    class CancelPrompts:
+        class _Settings:
+            def section(self, name: str) -> dict:
+                return {"refsPerStage": 2}
+
+        settings = _Settings()
+
+        def generate_director_stage(self, payload: dict, *, render_busy: bool = False) -> dict:
+            raise LlmError("LLM_CANCELLED", "已取消生成")
+
+    store, service, _runner, _jobs = _service(tmp_path)
+    service.prompts = CancelPrompts()
+    project = store.create(
+        title="凶宅",
+        entry="script",
+        script="顾深：你早就知道了。",
+        g0={"aspect": "9:16", "styleBase": "BASE_ANIME"},
+    )
+    project["stages"].update({"g0": "confirmed", "script": "done"})
+    store.save(project)
+    with pytest.raises(LlmError) as caught:
+        service.generate_stage(project["id"], "script", {})
+    assert caught.value.code == "LLM_CANCELLED"
+    assert store.load(project["id"])["stages"]["script"] == "done"
+
+
+def test_cancel_llm_only_for_a_running_llm_stage(tmp_path: Path) -> None:
+    class CancelPrompts:
+        class _Settings:
+            def section(self, name: str) -> dict:
+                return {}
+
+        settings = _Settings()
+        busy = True
+
+        def __init__(self) -> None:
+            self.cancelled = 0
+
+        def cancel(self) -> None:
+            self.cancelled += 1
+
+    store, service, _runner, _jobs = _service(tmp_path)
+    prompts = CancelPrompts()
+    service.prompts = prompts
+    project = store.create(
+        title="凶宅",
+        entry="script",
+        script="顾深：你早就知道了。",
+        g0={"aspect": "9:16", "styleBase": "BASE_ANIME"},
+    )
+    assert service.cancel_llm(project["id"]) == {"cancelled": False}
+    project["stages"].update({"script": "running"})
+    store.save(project)
+    assert service.cancel_llm(project["id"]) == {"cancelled": True}
+    assert prompts.cancelled == 1
 
 
 def test_open_llm_stage_rejects_when_llm_busy(tmp_path: Path) -> None:

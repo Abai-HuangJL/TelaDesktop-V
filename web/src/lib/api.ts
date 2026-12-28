@@ -373,6 +373,11 @@ export const api = {
       `/api/director/projects/${encodeURIComponent(id)}/${stage}`,
       { method: "POST", body: JSON.stringify(body) },
     ),
+  directorCancelLlm: (id: string) =>
+    request<{ cancelled: boolean }>(`/api/director/projects/${encodeURIComponent(id)}/llm/cancel`, {
+      method: "POST",
+      body: "{}",
+    }),
   directorCompile: (id: string, index: number, body: Record<string, unknown> = {}) =>
     request<{ project: DirectorProject; stage: string }>(
       `/api/director/projects/${encodeURIComponent(id)}/shots/${index}/compile`,

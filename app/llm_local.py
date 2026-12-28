@@ -353,9 +353,13 @@ class LlamaServer:
         # thinking explicitly disabled before surfacing the opaque empty answer.
         for attempt in range(2):
             request_body = dict(body)
-            request_body["chat_template_kwargs"] = {
-                "enable_thinking": thinking if attempt == 0 else False
-            }
+            attempt_thinking = thinking if attempt == 0 else False
+            request_body["chat_template_kwargs"] = {"enable_thinking": attempt_thinking}
+            if not attempt_thinking:
+                # Newer llama-server also understands the OAI spelling; sending
+                # both keeps "off" effective across template versions.
+                request_body["reasoning_effort"] = "none"
+                request_body.pop("reasoning_budget_tokens", None)
             if on_delta is not None:
                 data = self._post_chat_stream(port, token, request_body, timeout, cancel, on_delta)
             else:

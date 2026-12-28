@@ -171,6 +171,7 @@ class DirectorService:
             raise DirectorError("提示词服务不可用", "DIRECTOR_LLM_UNAVAILABLE")
         project = self.store.load(project_id)
         self._require_g0(project)
+        previous_status = str((project.get("stages") or {}).get(stage) or "idle")
         if stage in {"outline", "shots"} and not str(project.get("space", {}).get("furniture")):
             # A space anchor is mandatory before the shot planner may start.
             if stage == "shots":
@@ -198,8 +199,15 @@ class DirectorService:
         self._emit(project_id, stage, "running", message="生成中…")
         try:
             result = self.prompts.generate_director_stage(body, render_busy=self._render_busy())
-        except Exception:
-            self._mark(project_id, stage, "failed")
+        except Exception as exc:
+            if str(getattr(exc, "code", "") or "") == "LLM_CANCELLED":
+                # A manual cancel must not look like a model failure; restore
+                # the status the stage had before the run started.
+                restored = previous_status if previous_status not in {"running", "failed", "idle"} else "ready"
+                self._mark(project_id, stage, restored)
+                self._emit(project_id, stage, restored, message="已终止生成")
+            else:
+                self._mark(project_id, stage, "failed")
             raise
 
         def mutate(project: dict[str, Any]) -> dict[str, Any]:
@@ -626,6 +634,19 @@ class DirectorService:
             if self._thread and self._thread.is_alive():
                 raise DirectorError("正在生成，暂不能合成", "DIRECTOR_BUSY")
         return self._merge_project(project_id)
+
+    def cancel_llm(self, project_id: str) -> dict[str, Any]:
+        """Cancel the active director LLM stage, if this project has one running."""
+        project = self.store.load(project_id)
+        running_stage = next(
+            (stage for stage in LLM_STAGES if (project.get("stages") or {}).get(stage) == "running"),
+            "",
+        )
+        if not running_stage or self.prompts is None or not self.prompts.busy:
+            return {"cancelled": False}
+        self.prompts.cancel()
+        self._emit(project_id, running_stage, "running", message="正在终止生成…")
+        return {"cancelled": True}
 
     def stop(self, project_id: str) -> dict[str, Any]:
         with self._lock:

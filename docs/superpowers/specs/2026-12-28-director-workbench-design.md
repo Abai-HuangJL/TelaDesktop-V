@@ -120,7 +120,7 @@
   - `compile` 阶段的校验用 `prompt_h3.finalize` + `validate_prompt`（`target="Ref2VA"`、`labels=...`、`output_language="en"`）；其余阶段用 `app/director_prompt.py` 的解析/归一化（`defects` 列表，带 `code/field/message`）。
 - `_chat` 增加可选覆盖参数（`max_tokens=None, temperature=None, timeout=None`），默认行为不变；新增 `_stage_local_tokens`（本地：`ctx - prompt - 2048`，下限 1024，上限 `LOCAL_MAX_TOKENS`）。云端阶段上限沿用 MV：`min(32768, max(8192, cloud.maxTokens))`，温度 `0.5`，超时 `max(300, cloud.timeoutS)`。本地温度 `0.4`，超时 `600`。
 - 大纲支持**流式**：`LlmCloud.chat` / `LlamaServer.chat` 新增 `on_delta`，`llm_common.read_chat_stream` 解析 OpenAI 兼容 SSE（兼容非流式 JSON 回退）；`generate_director_stage` 在 outline 发 `director.stream`（`start/phase/reasoning/content/done/error`），阶段前端累积显示「思考过程」与「生成结果」。
-- 思考强度：项目级 `llm.thinking`（`off/low/medium/high`，默认 `off`）作用于全部导演 LLM 阶段；`llm_common.normalize_thinking_level` 统一输入。本地 provider：关闭 → `enable_thinking=false`；低/中/高 → `enable_thinking=true` + `reasoning_budget_tokens`（1024/4096/8192，且 ≤ 阶段 token 上限一半）。云端 provider：发 `reasoning_effort`（关闭为 `none`），400/422 自动去掉该字段重试。仅大纲流式展示推理；实测本地 9B 低档推理约 4,092 字符（23.9 s），无预算的高档可到数万字（约 128 s），因此默认关闭。
+- 思考强度：项目级 `llm.thinking`（`off/low/medium/high`，默认 `off`）作用于全部导演 LLM 阶段；`llm_common.normalize_thinking_level` 统一输入。本地 provider：关闭 → `enable_thinking=false` + `reasoning_effort=none`（并移除预算）；低/中/高 → `enable_thinking=true` + `reasoning_budget_tokens`（1024/4096/8192，且 ≤ 阶段 token 上限一半）。云端 provider：发 `reasoning_effort`（关闭为 `none`）并同时尝试 `enable_thinking` / `chat_template_kwargs.enable_thinking`；400/422 先丢弃模板开关、再丢弃 `reasoning_effort` 重试。仅大纲流式展示推理；实测本地 9B 低档推理约 4,092 字符（23.9 s），无预算的高档可到数万字（约 128 s），因此默认关闭。`POST …/llm/cancel` 可终止当前 LLM 阶段并恢复此前状态；选择「关闭思考」时 SSE 左栏只显示阶段进度，若端点仍返回推理则折叠并提示。
 - 阶段提示词与 JSON 契约集中在**新文件** `app/director_prompt.py`（不塞进 `prompts.py`）：`build_stage_messages` / `parse_stage` / `normalize_*` / `repair_instruction`；`build_compile_messages` 复用 `prompt_h3.build_messages`，并新增可选参数 `extra_system: str = ""` 把导演契约追加到 system 末尾（向后兼容）。
 - 编排与阶段门在 `app/directorservice.py`；它**不持有模型连接**，只调 `ctx.prompts.generate_director_stage(...)`、`ctx.runner`、`ctx.jobs`、`ffmpeg/ffprobe`。
 
@@ -353,8 +353,8 @@
   - 顶栏：项目名、入口标签、LLM 状态徽标（复用 `useLlmStatus`）、保存状态、取消按钮。
   - **创建页（2026-12-28 UI/UX 优化）**：入口切换改为 100% 宽度、两项等宽的分段选项卡（`role=tablist`）；「一句话创意」为多行 `textarea`（可写主角 / 处境 / 冲突 / 反转 / 钩子）；画幅 / 时长档 / 画风从创建表单移除，改由 `g0` 锁卡统一设置，创建页用信息条说明；「最近项目」整行可点击进入（标题、入口、资产数、段数、更新时间），删除按钮独立在行尾；行有 hover / focus-visible 状态。
   - **阶段导航（2026-12-28 UI/UX 优化）**：7 个阶段改为带序号 / 对勾的步骤轨道（`ol`，步骤间箭头连接），当前步高亮，已完成步序号打勾；状态改为高对比度药丸（底色 + 边框 + 圆点 + 文字），与阶段名分两行并保留 4px 间距，避免只有灰色小字。
-  - **大纲流式**：大纲阶段显示双栏流式面板（左「思考过程」= 推理增量或阶段进度，右「生成结果」= 大纲 JSON 增量），带耗时与状态；失败时保留已收到的内容并可直接重试（不阻塞其它阶段）。`PromptEditor` 不在 P1 内复用（提示词按段纯文本框 + 编译按钮），P2 再接六段式着色。
-- **思考强度**：项目页头部（阶段进度右侧）新增「思考强度」下拉（关闭思考 / 低 / 中 / 高），PATCH `llm.thinking` 持久化；切换时禁用当次运行中的请求，页面同时把当前值带入各阶段请求体作为即时覆盖。作用于导演台所有 LLM 阶段；云端端点不支持 `reasoning_effort` 时自动回退。
+  - **大纲流式**：大纲阶段显示双栏流式面板（左「思考过程」= 推理增量或阶段进度，右「生成结果」= 大纲 JSON 增量），带耗时与状态；失败时保留已收到的内容并可直接重试（不阻塞其它阶段）。思考强度为 `off` 时左栏标题改为「阶段进度」且不显示推理；若端点仍返回推理则折叠并给出提示。`PromptEditor` 不在 P1 内复用（提示词按段纯文本框 + 编译按钮），P2 再接六段式着色。
+- **思考强度与终止**：项目页头部（阶段进度右侧）新增「思考强度」下拉（关闭思考 / 低 / 中 / 高），PATCH `llm.thinking` 持久化；切换时禁用当次运行中的请求，页面同时把当前值带入各阶段请求体作为即时覆盖。作用于导演台所有 LLM 阶段；云端端点不支持思考字段时逐级回退。大纲/剧本/分镜/提示词编译运行中页头出现「终止生成」，调用 `POST …/llm/cancel`；取消后阶段恢复此前状态而非失败。
   - 底部操作条：`上一步 / 确认并继续 / 重新生成`，不可用时给原因。
 - `api.ts` 新增 `director*` 方法（options / projects / create / project / patch / delete / outline / script / scriptSkip / assetsExtract / assetsGenerate / assetRegenerate / shotsSplit / compile / patchShot / validate / confirm / reopen / renderSettings / render / stop / regenerate / merge / resetRender / exportFeed）。
 - `types.ts` 新增 `DirectorProject` / `DirectorAsset` / `DirectorShot` / `DirectorStageStatus` / `DirectorOptions` 等。

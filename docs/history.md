@@ -26,7 +26,7 @@
 > `app/directorservice.py`（阶段门 / 资产出图线程 / 渲染线程 / 导出）。`PromptService.generate_director_stage()`
 > 复用现有 `_lock` / `_cancel` / `_require_provider` / `_chat` 单飞；`prompt_h3.build_messages(..., extra_system=...)`；
 > `mvmedia.trim_shot(..., audio_segment=None)` / `concat_shots(..., keep_audio=True)`；`app/paths.py` 的
-> `director_dir()` / `director_skill_dir()`，`app/config.py` 的 `director` 段；`app/server.py` 的 22 条
+> `director_dir()` / `director_skill_dir()`，`app/config.py` 的 `director` 段；`app/server.py` 的 23 条
 > `/api/director/*` 路由 + `DirectorError` 映射 + `director.state` SSE；前端 `DirectorHome.tsx` / `Director.tsx`
 > + 路由 / 侧栏 / SSE / `api.ts` / `types.ts`。
 >
@@ -136,8 +136,8 @@
 > 没有 `pwsh`）。步骤：版本校验（app / web / 安装包一致）→ `build\version_info.txt` → 前端 → PyInstaller
 > （`dist\TelaDesktop` 47.7 MB）→ `--smoke-test`（HTTP 健康检查通过，pid 19128，引擎未激活 / installable，
 > RTX 5090 / 驱动 621.47）→ NSIS。产物：
-> `dist\TelaDesktop-Setup-0.21.0.exe` **24,418,959 B**，SHA256
-> `5F95805C4441AAE84845C78A32BFE40696011B94538E19B796368F1844B75235`，FileVersion/ProductVersion `0.21.0`；
+> `dist\TelaDesktop-Setup-0.21.0.exe` **24,419,831 B**，SHA256
+> `BFDAAF30155213C36C19691EC1032413FCB57459C2E1DAB7C49197A5BEDDF9ED`，FileVersion/ProductVersion `0.21.0`；
 > 发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希；`dist\` 仅留安装包（免安装目录已按脚本移除）。
 > `build.ps1` / `installer\installer.nsi` 的 UTF-8 BOM 复核仍在（`EF BB BF`）。**未发布** GitHub Release。
 >
@@ -154,17 +154,27 @@
 > `director.stream`（`start/phase/reasoning/content/done/error`），`director.state` 保持；前端新增
 > `stores/director.ts` + `useEvents.ts` 订阅，流状态跨阶段切换保留。`POST …/outline` 的 `thinking`
 > 扩展为项目级 `llm.thinking: off|low|medium|high`（默认 `off`，PATCH 持久化；全部 LLM 阶段生效，
-> 各阶段 body 可带同名覆盖）。本地：`off` → `enable_thinking=false`；低/中/高 → `enable_thinking=true`
-> + `reasoning_budget_tokens` 1024/4096/8192（且不超过阶段 token 上限一半）；云端：
-> `reasoning_effort`（`off` → `none`），端点 400/422 时自动去掉该字段重试一次。项目页头部的
-> 「思考强度」下拉修改它，不触发阶段 `stale`。
+> 各阶段 body 可带同名覆盖）。本地：`off` → `enable_thinking=false` + `reasoning_effort=none`
+> （并移除预算）；低/中/高 → `enable_thinking=true` + `reasoning_budget_tokens` 1024/4096/8192
+> （且不超过阶段 token 上限一半）；云端：`reasoning_effort`（`off` → `none`）并同时尝试
+> `enable_thinking` / `chat_template_kwargs.enable_thinking`，端点 400/422 时先丢弃模板开关、
+> 再丢弃 `reasoning_effort` 重试。项目页头部的「思考强度」下拉修改它，不触发阶段 `stale`。
 > 实测（本地 Qwen3.5-9B）：关闭时首个 content 增量 10.6 s、done 14.8 s、916 字符；低档（预算 1024）
 > 23.9 s、推理 4,092 字符；无预算高档约 128 s、推理 67,780 字符，因此默认关闭。
+>
+> **思考强度修正与终止生成（2026-12-28，同版本）**：用户反馈关闭思考仍展示思考过程，且需要手动终止。
+> 前端流事件 `start` 现带实际 `thinking`，选择关闭时左栏标题改为「阶段进度」并折叠推理；若端点仍返回
+> 推理，折叠并提示端点未接受关闭设置。后端补强关闭信号：本地同时发 `enable_thinking=false` +
+> `reasoning_effort=none`；云端同时发 `reasoning_effort=none` + `enable_thinking` + 模板开关，
+> 400/422 时先丢弃模板开关、再丢弃 `reasoning_effort` 重试。新增 `POST …/llm/cancel` 与
+> `DirectorService.cancel_llm()`：仅在本项目有 running 的 LLM 阶段且 `PromptService.busy` 时取消；
+> 阶段恢复为此前状态而非 `failed`，页头在 outline/script/shots/compile 运行中显示「终止生成」。
+> 真实本地模型取消测试：5 s 后调用取消，约 5.7 s 返回 `LLM_CANCELLED`；关闭状态测试仍为 0 推理字符。
 > 用无头 Chrome + CDP 对创建页、阶段页与生成中状态截图复核（`.tmp/director-home.png` /
 > `director-project.png` / `director-stream.png`，不入库）。测试新增 `tests/test_llm_stream.py`
-> （SSE 解析 / 非流式回退 / 大纲流事件顺序 / 思考强度归一化）与本地思维预算、云端
-> `reasoning_effort` 回退、项目级 `llm` 持久化测试，全量 **1667 passed**；`pnpm build` 通过
-> （1810 modules，`index-BZABTfb_.js` 1,036.00 kB / `index-Cw_WIjys.css` 147.08 kB）。
+> （SSE 解析 / 非流式回退 / 大纲流事件顺序 / 思考强度归一化）与本地思维预算、关闭信号、云端
+> 多级回退、项目级 `llm` 持久化、取消恢复阶段状态测试，全量 **1670 passed**；`pnpm build` 通过
+> （1810 modules，`index-BC8OMBTt.js` 1,037.23 kB / `index-CQLOzmEK.css` 147.16 kB）。
 
 ## 0.20.0 图像 / 视频超分（2026-12-27）
 

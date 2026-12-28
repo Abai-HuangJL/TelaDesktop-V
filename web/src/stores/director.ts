@@ -12,6 +12,7 @@ export interface DirectorStreamEvent {
   detail?: string;
   elapsedMs?: number;
   meta?: Record<string, unknown>;
+  thinking?: string;
 }
 
 interface DirectorStreamState {
@@ -19,13 +20,14 @@ interface DirectorStreamState {
   stage: string;
   requestId: string;
   status: "idle" | "streaming" | "done" | "failed";
+  thinkingLevel: string;
   phase: string;
   phases: string[];
   thinking: string;
   content: string;
   error: string;
   elapsedMs: number;
-  begin: (projectId: string, stage: string) => void;
+  begin: (projectId: string, stage: string, thinkingLevel?: string) => void;
   apply: (event: DirectorStreamEvent) => void;
   finish: (error?: string) => void;
   reset: () => void;
@@ -36,6 +38,7 @@ const initial = {
   stage: "",
   requestId: "",
   status: "idle" as const,
+  thinkingLevel: "",
   phase: "",
   phases: [] as string[],
   thinking: "",
@@ -50,11 +53,12 @@ const initial = {
  */
 export const useDirectorStream = create<DirectorStreamState>((set) => ({
   ...initial,
-  begin: (projectId, stage) =>
+  begin: (projectId, stage, thinkingLevel = "") =>
     set({
       ...initial,
       projectId,
       stage,
+      thinkingLevel,
       status: "streaming",
       phase: "正在准备大纲提示词…",
     }),
@@ -66,6 +70,7 @@ export const useDirectorStream = create<DirectorStreamState>((set) => ({
           ...state,
           requestId: event.requestId || state.requestId,
           status: "streaming",
+          thinkingLevel: event.thinking || state.thinkingLevel,
           phase: event.message || "开始生成大纲…",
           phases: [],
           thinking: "",

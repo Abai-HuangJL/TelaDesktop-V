@@ -3729,6 +3729,10 @@ def create_app(ctx: AppContext) -> FastAPI:
         _assert_serve_stopped(ctx, "开始导演渲染")
         return {"project": await run_in_threadpool(ctx.directorservice.start_render, project_id)}
 
+    @app.post("/api/director/projects/{project_id}/llm/cancel")
+    async def director_llm_cancel(project_id: str) -> dict[str, Any]:
+        return await run_in_threadpool(ctx.directorservice.cancel_llm, project_id)
+
     @app.post("/api/director/projects/{project_id}/stop")
     async def director_stop(project_id: str) -> dict[str, Any]:
         return {"project": await run_in_threadpool(ctx.directorservice.stop, project_id)}

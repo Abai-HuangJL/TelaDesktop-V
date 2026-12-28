@@ -84,6 +84,8 @@ class CloudProvider:
         model: str | None = None,
         on_delta: Callable[[dict[str, str]], None] | None = None,
         reasoning_effort: str | None = None,
+        enable_thinking: bool | None = None,
+        include_thinking_flags: bool = True,
     ) -> ChatResult:
         if not self.configured():
             raise LlmError(
@@ -112,6 +114,13 @@ class CloudProvider:
         }
         if reasoning_effort:
             payload["reasoning_effort"] = str(reasoning_effort)
+        if enable_thinking is not None and include_thinking_flags:
+            # Different OpenAI-compatible hosts expose the Qwen/GLM switch
+            # differently: top-level ``enable_thinking`` (DashScope) or a chat
+            # template kwarg (vLLM / llama.cpp).  Send both; hosts that reject
+            # unknown fields trigger the fallback below.
+            payload["enable_thinking"] = bool(enable_thinking)
+            payload["chat_template_kwargs"] = {"enable_thinking": bool(enable_thinking)}
         headers = {
             "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",
@@ -141,7 +150,10 @@ class CloudProvider:
                             f"云端服务错误（HTTP {response.status_code}）",
                             _body_excerpt(response),
                         )
-                    if reasoning_effort and response.status_code in (400, 422):
+                    if response.status_code in (400, 422) and (
+                        reasoning_effort
+                        or (include_thinking_flags and enable_thinking is not None)
+                    ):
                         raise _RetryWithoutReasoning(_body_excerpt(response))
                     if response.status_code != 200:
                         raise LlmError(
@@ -156,19 +168,37 @@ class CloudProvider:
                             if cancel is not None and cancel.is_set():
                                 raise LlmError("LLM_CANCELLED", "已取消生成")
                             chunks.append(chunk)
-        except _RetryWithoutReasoning:
-            # Some OpenAI-compatible endpoints reject the optional field; keep
-            # the request working, just without an explicit thinking override.
-            return self.chat(
-                messages,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                timeout=timeout,
-                cancel=cancel,
-                model=model,
-                on_delta=on_delta,
-                reasoning_effort=None,
-            )
+        except _RetryWithoutReasoning as exc:
+            # Some OpenAI-compatible endpoints reject optional thinking fields;
+            # drop the template flags first, then ``reasoning_effort``, so the
+            # request keeps working whenever the provider rejects unknown keys.
+            if include_thinking_flags and enable_thinking is not None:
+                return self.chat(
+                    messages,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    timeout=timeout,
+                    cancel=cancel,
+                    model=model,
+                    on_delta=on_delta,
+                    reasoning_effort=reasoning_effort,
+                    enable_thinking=enable_thinking,
+                    include_thinking_flags=False,
+                )
+            if reasoning_effort:
+                return self.chat(
+                    messages,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    timeout=timeout,
+                    cancel=cancel,
+                    model=model,
+                    on_delta=on_delta,
+                    reasoning_effort=None,
+                    enable_thinking=None,
+                    include_thinking_flags=False,
+                )
+            raise LlmError("LLM_BAD_RESPONSE", "云端请求被端点拒绝（HTTP 400）", exc.detail) from exc
         except LlmError:
             raise
         except Exception as exc:  # noqa: BLE001 - httpx raises several classes

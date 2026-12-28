@@ -382,7 +382,9 @@ class PromptService:
         streaming = stage == "outline"
         thinking_level = normalize_thinking_level(payload.get("thinking"))
         if streaming:
-            self._director_stream(payload, stage, request_id, "start", started=started)
+            self._director_stream(
+                payload, stage, request_id, "start", started=started, thinking=thinking_level
+            )
         try:
             config = self.settings.section("promptAssistant")
             provider = str(config.get("provider") or "off")
@@ -467,6 +469,7 @@ class PromptService:
         detail: str = "",
         meta: dict[str, Any] | None = None,
         started: float | None = None,
+        thinking: str = "",
     ) -> None:
         """Publish one live outline token/phase over the ``director.stream`` SSE event."""
         project = payload.get("project") if isinstance(payload.get("project"), dict) else {}
@@ -487,6 +490,8 @@ class PromptService:
             event["detail"] = detail
         if meta:
             event["meta"] = meta
+        if thinking:
+            event["thinking"] = thinking
         if started is not None:
             event["elapsedMs"] = int((time.perf_counter() - started) * 1000)
         self.bus.publish("director.stream", event)
@@ -515,6 +520,7 @@ class PromptService:
                 timeout=max(300.0, float(cloud.get("timeoutS") or 180)),
                 on_delta=on_delta,
                 reasoning_effort="none" if level == "off" else level,
+                enable_thinking=level != "off",
             )
         if self.local is None:
             raise LlmError("LLM_NOT_INSTALLED", "未配置本地 llama.cpp")
@@ -1524,6 +1530,7 @@ class PromptService:
                 cancel=self._cancel,
                 on_delta=on_delta,
                 reasoning_effort=reasoning_effort,
+                enable_thinking=enable_thinking,
             )
         if self.local is None:
             raise LlmError("LLM_NOT_INSTALLED", "未配置本地 llama.cpp")

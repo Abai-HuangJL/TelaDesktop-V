@@ -53,6 +53,10 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : "操作失败";
 }
 
+function isCancelled(error: unknown): boolean {
+  return error instanceof ApiError && error.code === "LLM_CANCELLED";
+}
+
 function statusTone(status: string): "success" | "info" | "danger" | "warn" | "neutral" {
   if (status === "done" || status === "confirmed") return "success";
   if (status === "running") return "info";
@@ -88,12 +92,28 @@ export function DirectorPage({
 
   const act = useMutation({
     mutationFn: (fn: () => Promise<unknown>) => fn(),
-    onError: (error) => toast.error("操作失败", errorText(error)),
+    onError: (error) => {
+      if (isCancelled(error)) return;
+      toast.error("操作失败", errorText(error));
+    },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["director-project", projectId] });
     },
   });
   const call = useCallback((fn: () => Promise<unknown>) => act.mutate(fn), [act]);
+  const cancelLlm = useMutation({
+    mutationFn: () => api.directorCancelLlm(projectId),
+    onSuccess: (data) => {
+      if (data.cancelled) {
+        toast.success("正在终止生成");
+        useDirectorStream.getState().reset();
+      }
+    },
+    onError: (error) => toast.error("终止失败", errorText(error)),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["director-project", projectId] });
+    },
+  });
 
   const [anchorName, setAnchorName] = useState("");
   const [anchorPrompt, setAnchorPrompt] = useState("");
@@ -118,6 +138,17 @@ export function DirectorPage({
     () => Boolean(project && Object.values(project.stages || {}).some((value) => value === "running")),
     [project],
   );
+  const llmRunning = useMemo(
+    () =>
+      Boolean(
+        project &&
+          ["outline", "script", "shots", "compile"].some(
+            (name) => (project.stages || {})[name] === "running",
+          ),
+      ),
+    [project],
+  );
+  const canCancelLlm = llmRunning || (streamHere && stream.status === "streaming");
 
   if (projectQuery.isLoading) {
     return (
@@ -164,12 +195,16 @@ export function DirectorPage({
   const confirm = (name: StageKey) => call(() => api.directorConfirm(projectId, name));
   const reopen = (name: StageKey) => call(() => api.directorReopen(projectId, name));
   const generateOutline = () => {
-    useDirectorStream.getState().begin(projectId, "outline");
+    useDirectorStream.getState().begin(projectId, "outline", thinkingLevel);
     act.mutate(() => api.directorStage(projectId, "outline", { thinking: thinkingLevel }), {
       onSuccess: () => useDirectorStream.getState().finish(),
-      onError: (error) => useDirectorStream.getState().finish(errorText(error)),
+      onError: (error) => {
+        if (isCancelled(error)) useDirectorStream.getState().reset();
+        else useDirectorStream.getState().finish(errorText(error));
+      },
     });
   };
+  const streamShowsReasoning = (stream.thinkingLevel || thinkingLevel) !== "off";
 
   return (
     <div className="page">
@@ -186,24 +221,37 @@ export function DirectorPage({
           <p className="muted small">
             当前阶段：{STAGE_LABELS[stage]} · 共 {STAGE_KEYS.length} 步
           </p>
-          <label
-            className="director-thinking"
-            title="作用于导演台所有大模型阶段（大纲 / 剧本 / 资产抽取 / 分镜 / 编译）。本地模型按思维预算映射；云端按 reasoning_effort 映射，端点不支持该字段时会自动回退。"
-          >
-            <span>思考强度</span>
-            <Select
-              className="director-thinking-select"
-              aria-label="思考强度"
-              value={thinkingLevel}
-              disabled={running || act.isPending}
-              onChange={(event) => saveThinking(event.target.value as DirectorThinkingLevel)}
+          <div className="director-head-actions">
+            {canCancelLlm && (
+              <Button
+                variant="danger"
+                size="sm"
+                icon={<Square size={12} />}
+                loading={cancelLlm.isPending}
+                onClick={() => cancelLlm.mutate()}
+              >
+                终止生成
+              </Button>
+            )}
+            <label
+              className="director-thinking"
+              title="作用于导演台所有大模型阶段（大纲 / 剧本 / 资产抽取 / 分镜 / 编译）。本地模型按思维预算映射；云端按 reasoning_effort 映射，端点不支持该字段时会自动回退。"
             >
-              <option value="off">关闭思考</option>
-              <option value="low">低</option>
-              <option value="medium">中</option>
-              <option value="high">高</option>
-            </Select>
-          </label>
+              <span>思考强度</span>
+              <Select
+                className="director-thinking-select"
+                aria-label="思考强度"
+                value={thinkingLevel}
+                disabled={running || act.isPending}
+                onChange={(event) => saveThinking(event.target.value as DirectorThinkingLevel)}
+              >
+                <option value="off">关闭思考</option>
+                <option value="low">低</option>
+                <option value="medium">中</option>
+                <option value="high">高</option>
+              </Select>
+            </label>
+          </div>
         </div>
       </header>
 
@@ -380,11 +428,17 @@ export function DirectorPage({
                 <div className="director-stream-grid">
                   <div className="director-stream-pane">
                     <div className="director-stream-pane-head">
-                      <strong>思考过程</strong>
-                      <span className="muted small">{stream.thinking ? "模型推理" : "阶段进度"}</span>
+                      <strong>{streamShowsReasoning ? "思考过程" : "阶段进度"}</strong>
+                      <span className="muted small">
+                        {streamShowsReasoning ? (stream.thinking ? "模型推理" : "阶段进度") : "关闭思考"}
+                      </span>
                     </div>
                     <StreamText
-                      text={stream.thinking || stream.phases.join("\n") || stream.phase}
+                      text={
+                        streamShowsReasoning
+                          ? stream.thinking || stream.phases.join("\n") || stream.phase
+                          : stream.phases.join("\n") || stream.phase
+                      }
                       placeholder="等待模型推理或阶段进度…"
                     />
                   </div>
@@ -399,6 +453,12 @@ export function DirectorPage({
                     />
                   </div>
                 </div>
+                {!streamShowsReasoning && stream.thinking && (
+                  <InlineAlert tone="warn" title="当前模型仍返回了推理内容">
+                    本次已选择「关闭思考」，但当前模型端点没有接受该设置，已折叠推理内容仅显示阶段进度。可换用本地模型
+                    llama.cpp，或检查云端端点是否支持关闭思考。
+                  </InlineAlert>
+                )}
                 {stream.status === "failed" && (
                   <InlineAlert tone="danger" title="生成失败">
                     {stream.error || "模型没有返回可用的大纲。"} 可修改输入或点击「生成大纲」重试。
