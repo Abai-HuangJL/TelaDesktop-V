@@ -170,6 +170,7 @@ def test_compile_plan_labels_follow_slots_and_brief_has_no_field_names() -> None
 
 def test_format_feed_package_three_files() -> None:
     project = _project()
+    project["render"] = {"aspect": "9:16", "megapixels": 0.5, "selfLift": {"enabled": True, "scale": 2.0}}
     project["shots"] = [
         {
             "index": 1,
@@ -189,3 +190,4 @@ def test_format_feed_package_three_files() -> None:
     manifest = json.loads(files[2][1])
     assert manifest[0]["file"] == "段01_8s_摊牌.txt"
     assert manifest[0]["images"] == ["01_character.png"]
+    assert manifest[0]["resolution"] == "1088x1856"

@@ -666,13 +666,33 @@ def _safe_title(title: str) -> str:
     return name or "段"
 
 
+def _feed_resolution(project: dict[str, Any]) -> str:
+    """Actual output WxH after SelfLift, so the feed manifest is not a guess."""
+    from .spec import dimensions_for
+
+    render = project.get("render") or {}
+    g0 = project.get("g0") or {}
+    dims = dimensions_for(render.get("aspect") or g0.get("aspect"), render.get("megapixels") or 0.5)
+    if not dims:
+        return str(render.get("resolutionLabel") or "")
+    scale = 1.0
+    self_lift = render.get("selfLift") or {}
+    if isinstance(self_lift, dict) and self_lift.get("enabled", True):
+        try:
+            scale = float(self_lift.get("scale") or 1.0)
+        except (TypeError, ValueError):
+            scale = 1.0
+    return f"{int(round(dims[0] * scale))}x{int(round(dims[1] * scale))}"
+
+
 def format_feed_package(project: dict[str, Any]) -> list[tuple[str, str]]:
-    """Return ``[(filename, text)]`` for the three feed-package files."""
+    """Return ``[(filename, text)]`` for the feed-package files."""
     shots = [shot for shot in (project.get("shots") or []) if isinstance(shot, dict)]
     items = [item for item in ((project.get("assets") or {}).get("items") or []) if isinstance(item, dict)]
     with_slot = sorted([item for item in items if item.get("slot")], key=lambda item: int(item["slot"]))
     g0 = project.get("g0") or {}
     aspect = str(g0.get("aspect") or "9:16")
+    resolution = _feed_resolution(project)
     segments: list[tuple[str, str]] = []
     manifest: list[dict[str, Any]] = []
     for position, shot in enumerate(shots, start=1):
@@ -687,7 +707,7 @@ def format_feed_package(project: dict[str, Any]) -> list[tuple[str, str]]:
                 "file": filename,
                 "duration": seconds,
                 "aspect": aspect,
-                "resolution": str((project.get("render") or {}).get("resolutionLabel") or "720P"),
+                "resolution": resolution,
                 "images": [f"{int(item['slot']):02d}_{item.get('role')}.png" for item in with_slot],
             }
         )
