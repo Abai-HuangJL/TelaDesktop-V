@@ -149,8 +149,16 @@ export function DirectorPage({
   const stages = project.stages || {};
   const canStage = (name: StageKey) => stages[name] !== "running" && !running;
   const thinkingLevel: DirectorThinkingLevel = project.llm?.thinking ?? "off";
-  const saveThinking = (value: DirectorThinkingLevel) =>
+  const saveThinking = (value: DirectorThinkingLevel) => {
+    void queryClient.setQueryData(
+      ["director-project", projectId],
+      (old: { project?: DirectorProject } | undefined) => {
+        if (!old?.project) return old;
+        return { ...old, project: { ...old.project, llm: { thinking: value } } };
+      },
+    );
     call(() => api.directorPatch(projectId, { llm: { thinking: value } }));
+  };
 
   const saveG0 = (patch: Record<string, unknown>) => call(() => api.directorPatch(projectId, patch));
   const confirm = (name: StageKey) => call(() => api.directorConfirm(projectId, name));

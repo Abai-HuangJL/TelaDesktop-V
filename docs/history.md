@@ -136,8 +136,8 @@
 > 没有 `pwsh`）。步骤：版本校验（app / web / 安装包一致）→ `build\version_info.txt` → 前端 → PyInstaller
 > （`dist\TelaDesktop` 47.7 MB）→ `--smoke-test`（HTTP 健康检查通过，pid 19128，引擎未激活 / installable，
 > RTX 5090 / 驱动 621.47）→ NSIS。产物：
-> `dist\TelaDesktop-Setup-0.21.0.exe` **24,418,587 B**，SHA256
-> `0C2D06E56BB46CD3C84A94AA1DBCC5914C2A7DC5794FF6BF53A02024C73390D6`，FileVersion/ProductVersion `0.21.0`；
+> `dist\TelaDesktop-Setup-0.21.0.exe` **24,418,959 B**，SHA256
+> `5F95805C4441AAE84845C78A32BFE40696011B94538E19B796368F1844B75235`，FileVersion/ProductVersion `0.21.0`；
 > 发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希；`dist\` 仅留安装包（免安装目录已按脚本移除）。
 > `build.ps1` / `installer\installer.nsi` 的 UTF-8 BOM 复核仍在（`EF BB BF`）。**未发布** GitHub Release。
 >
@@ -164,7 +164,7 @@
 > `director-project.png` / `director-stream.png`，不入库）。测试新增 `tests/test_llm_stream.py`
 > （SSE 解析 / 非流式回退 / 大纲流事件顺序 / 思考强度归一化）与本地思维预算、云端
 > `reasoning_effort` 回退、项目级 `llm` 持久化测试，全量 **1667 passed**；`pnpm build` 通过
-> （1810 modules，`index-OQIgAFQN.js` 1,035.89 kB / `index-Cw_WIjys.css` 147.08 kB）。
+> （1810 modules，`index-BZABTfb_.js` 1,036.00 kB / `index-Cw_WIjys.css` 147.08 kB）。
 
 ## 0.20.0 图像 / 视频超分（2026-12-27）
 
