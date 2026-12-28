@@ -101,6 +101,59 @@ def test_ffmpeg_missing_error(tmp_path: Path, monkeypatch) -> None:
     assert excinfo.value.code == "MV_FFMPEG_MISSING"
 
 
+def test_trim_shot_without_audio_segment_keeps_embedded_track(tmp_path: Path, fake_ffmpeg: Path, monkeypatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(argv, *, timeout=30.0, env=None, cwd=None):
+        calls.append(list(argv))
+        Path(argv[-1]).write_bytes(b"mp4")
+        return 0, ""
+
+    monkeypatch.setattr(mvmedia, "run_capture", fake_run)
+    out = tmp_path / "shot.mp4"
+    mvmedia.trim_shot(fake_ffmpeg, "raw.mp4", None, out, keep_frames=192)
+    argv = calls[0]
+    assert argv.count("-i") == 1
+    assert "0:a:0?" in argv
+    assert "apad" not in argv
+    assert argv[argv.index("-frames:v") + 1] == "192"
+    assert out.is_file()
+
+
+def test_concat_shots_keep_audio_drops_an_and_muxes_aac(tmp_path: Path, fake_ffmpeg: Path, monkeypatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(argv, *, timeout=30.0, env=None, cwd=None):
+        calls.append(list(argv))
+        Path(argv[-1]).write_bytes(b"mp4")
+        return 0, ""
+
+    monkeypatch.setattr(mvmedia, "run_capture", fake_run)
+    first = tmp_path / "a.mp4"
+    first.write_bytes(b"x")
+    out = tmp_path / "final.mp4"
+    mvmedia.concat_shots(fake_ffmpeg, [first], out, keep_audio=True)
+    argv = calls[0]
+    assert "-an" not in argv
+    assert "aac" in argv
+    assert out.is_file()
+
+
+def test_concat_shots_default_still_drops_audio(tmp_path: Path, fake_ffmpeg: Path, monkeypatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(argv, *, timeout=30.0, env=None, cwd=None):
+        calls.append(list(argv))
+        Path(argv[-1]).write_bytes(b"mp4")
+        return 0, ""
+
+    monkeypatch.setattr(mvmedia, "run_capture", fake_run)
+    first = tmp_path / "a.mp4"
+    first.write_bytes(b"x")
+    mvmedia.concat_shots(fake_ffmpeg, [first], tmp_path / "final.mp4")
+    assert "-an" in calls[0]
+
+
 def test_probe_duration_parses_json(tmp_path: Path, fake_ffmpeg: Path, monkeypatch) -> None:
     monkeypatch.setattr(
         mvmedia,

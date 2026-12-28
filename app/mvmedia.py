@@ -130,16 +130,17 @@ def slice_audio(
 def trim_shot(
     ffmpeg: str | Path,
     raw_video: str | Path,
-    audio_segment: str | Path,
+    audio_segment: str | Path | None,
     output: str | Path,
     *,
     keep_frames: int,
 ) -> Path:
-    """Keep exactly the first ``keep_frames`` frames and mux the shot audio.
+    """Keep exactly the first ``keep_frames`` frames.
 
-    ``apad`` + ``-t`` extends the (slightly shorter) audio segment with up to one
-    frame of silence so the container keeps the requested frame count.  The
-    final MV replaces this audio with the user's full song anyway.
+    With ``audio_segment`` (MV) the separate slice is muxed and padded with up to
+    one frame of silence.  Without it (director) the engine's own sound layer
+    stays attached, the optional audio map degrades to video-only when absent,
+    and no second input or ``-af apad`` is added.
     """
     frames = int(keep_frames)
     if frames <= 0:
@@ -147,15 +148,16 @@ def trim_shot(
     target = Path(output)
     target.parent.mkdir(parents=True, exist_ok=True)
     duration = frames / 24.0
-    _run(
-        ffmpeg,
-        [
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-i",
-            str(raw_video),
+    argv = [
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        str(raw_video),
+    ]
+    if audio_segment is not None:
+        argv += [
             "-i",
             str(audio_segment),
             "-map",
@@ -166,32 +168,42 @@ def trim_shot(
             str(frames),
             "-af",
             "apad",
-            "-t",
-            f"{duration:.6f}",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "medium",
-            "-crf",
-            "16",
-            "-pix_fmt",
-            "yuv420p",
-            "-r",
-            "24",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-ar",
-            "48000",
-            "-ac",
-            "2",
-            "-movflags",
-            "+faststart",
-            str(target),
-        ],
-        timeout=max(120.0, FFMPEG_TIMEOUT_S),
-    )
+        ]
+    else:
+        argv += [
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0?",
+            "-frames:v",
+            str(frames),
+        ]
+    argv += [
+        "-t",
+        f"{duration:.6f}",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "medium",
+        "-crf",
+        "16",
+        "-pix_fmt",
+        "yuv420p",
+        "-r",
+        "24",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        "-movflags",
+        "+faststart",
+        str(target),
+    ]
+    _run(ffmpeg, argv, timeout=max(120.0, FFMPEG_TIMEOUT_S))
     if not target.is_file():
         raise MvError("分镜截取失败：输出不存在", "MV_FFMPEG_FAILED", str(target))
     return target
@@ -214,6 +226,8 @@ def concat_shots(
     ffmpeg: str | Path,
     shot_paths: list[str | Path],
     output: str | Path,
+    *,
+    keep_audio: bool = False,
 ) -> Path:
     """Concatenate shots, re-encoding video to guarantee identical parameters."""
     if not shot_paths:
@@ -222,36 +236,34 @@ def concat_shots(
     target.parent.mkdir(parents=True, exist_ok=True)
     list_path = target.parent / "concat.txt"
     write_concat_list(shot_paths, list_path)
-    _run(
-        ffmpeg,
-        [
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            str(list_path),
-            "-c:v",
-            "libx264",
-            "-preset",
-            "medium",
-            "-crf",
-            "16",
-            "-pix_fmt",
-            "yuv420p",
-            "-r",
-            "24",
-            "-an",
-            "-movflags",
-            "+faststart",
-            str(target),
-        ],
-        timeout=max(180.0, FFMPEG_TIMEOUT_S + 30.0 * len(shot_paths)),
-    )
+    argv = [
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        str(list_path),
+        "-c:v",
+        "libx264",
+        "-preset",
+        "medium",
+        "-crf",
+        "16",
+        "-pix_fmt",
+        "yuv420p",
+        "-r",
+        "24",
+    ]
+    if not keep_audio:
+        argv.append("-an")
+    else:
+        argv += ["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"]
+    argv += ["-movflags", "+faststart", str(target)]
+    _run(ffmpeg, argv, timeout=max(180.0, FFMPEG_TIMEOUT_S + 30.0 * len(shot_paths)))
     if not target.is_file():
         raise MvError("分镜拼接失败：输出不存在", "MV_FFMPEG_FAILED", str(target))
     return target
