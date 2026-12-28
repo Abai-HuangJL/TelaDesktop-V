@@ -1,0 +1,253 @@
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+import pytest
+
+from app import directorservice, mvmedia
+from app.director import DirectorError, DirectorStore
+from app.directorservice import DirectorService
+
+
+class FakeJobs:
+    def __init__(self) -> None:
+        self.status: dict[str, str] = {}
+        self.artifacts: dict[str, list[dict]] = {}
+        self.errors: dict[str, dict] = {}
+
+    def get(self, job_id: str) -> dict:
+        return {
+            "id": job_id,
+            "status": self.status.get(job_id, "running"),
+            "error": self.errors.get(job_id),
+            "artifacts": self.artifacts.get(job_id, []),
+            "outputPath": "",
+        }
+
+
+class FakeRunner:
+    def __init__(self, jobs: FakeJobs, tmp_path: Path) -> None:
+        self.jobs = jobs
+        self.tmp_path = tmp_path
+        self.specs: list[dict] = []
+        self.cancelled: list[str] = []
+
+    def submit(self, spec, *, title="", extra_args=None, failure_policy="continue"):
+        job_id = f"job-{len(self.specs) + 1}"
+        self.specs.append(spec)
+        output = spec.get("output") or {}
+        mode = str(spec.get("mode") or "")
+        name = str(output.get("name") or job_id)
+        dir_name = str(output.get("dir") or self.tmp_path)
+        suffix = ".png" if mode in {"ideogram", "upscale"} else ".mp4"
+        raw = Path(dir_name) / f"{name}{suffix}"
+        raw.parent.mkdir(parents=True, exist_ok=True)
+        raw.write_bytes(b"raw")
+        self.jobs.artifacts[job_id] = [{"path": str(raw), "kind": "image" if suffix == ".png" else "video"}]
+        self.jobs.status[job_id] = "succeeded"
+        return {"id": job_id, "status": "queued", "artifacts": self.jobs.artifacts[job_id]}
+
+    def cancel(self, job_id: str) -> None:
+        self.cancelled.append(job_id)
+        self.jobs.status[job_id] = "cancelled"
+
+
+def _project(store: DirectorStore) -> dict:
+    project = store.create(
+        title="凶宅",
+        entry="idea",
+        idea="一句话",
+        g0={"aspect": "9:16", "styleBase": "BASE_ANIME"},
+    )
+    project["assets"]["items"] = [
+        {
+            "id": "a1",
+            "slot": 1,
+            "role": "character",
+            "name": "顾深",
+            "seed": 7,
+            "aspect": "4:3",
+            "megapixels": 2.0,
+            "prompt": "Three panels",
+            "definition": "The man in Picture 1.",
+            "usage": "",
+            "anchor": "",
+            "textOnly": False,
+            "status": "pending",
+            "error": "",
+            "image": {"raw": "", "path": "", "width": 0, "height": 0, "scale": 2},
+        }
+    ]
+    store.save(project)
+    return project
+
+
+def _service(tmp_path: Path):
+    store = DirectorStore(tmp_path / "director", output_dir_provider=lambda: tmp_path / "output")
+    jobs = FakeJobs()
+    runner = FakeRunner(jobs, tmp_path)
+    service = DirectorService(
+        store=store,
+        runner=runner,
+        jobs=jobs,
+        ffmpeg_provider=lambda: "ffmpeg.exe",
+        ffprobe_provider=lambda: "ffprobe.exe",
+        catalog_provider=lambda: {},
+        ideogram_ready=lambda: True,
+        upscaler_provider=lambda: ("D:/m/relayvsr_x2.safetensors", "D:/m/relayvsr_vae_x2.safetensors"),
+    )
+    return store, service, runner, jobs
+
+
+def _fake_media(monkeypatch) -> None:
+    def trim_shot(_ffmpeg, _raw, _audio, output, *, keep_frames):
+        output = Path(output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(b"mp4")
+        return output
+
+    def concat_shots(_ffmpeg, paths, output, **_kwargs):
+        output = Path(output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(b"final")
+        return output
+
+    monkeypatch.setattr(mvmedia, "trim_shot", trim_shot)
+    monkeypatch.setattr(mvmedia, "concat_shots", concat_shots)
+    monkeypatch.setattr(directorservice, "POLL_INTERVAL_S", 0.01)
+
+
+def _wait(store: DirectorStore, project_id: str, predicate, timeout: float = 5.0) -> dict:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        project = store.load(project_id)
+        if predicate(project):
+            return project
+        time.sleep(0.01)
+    raise AssertionError(f"director project did not settle: {store.load(project_id).get('stages')}")
+
+
+def test_assets_generate_runs_ideogram_then_upscale(tmp_path: Path, monkeypatch) -> None:
+    _fake_media(monkeypatch)
+    store, service, runner, _jobs = _service(tmp_path)
+    project = _project(store)
+    service.start_assets(project["id"])
+    settled = _wait(store, project["id"], lambda p: p["stages"]["assets"] in {"done", "failed"})
+    assert settled["stages"]["assets"] == "done", settled.get("assets")
+    modes = [spec["mode"] for spec in runner.specs]
+    assert modes == ["ideogram", "upscale"]
+    item = settled["assets"]["items"][0]
+    assert item["status"] == "rendered"
+    assert item["image"]["path"].endswith("01_character.png")
+
+
+def test_render_shot_uses_generated_audio_and_slot_refs(tmp_path: Path, monkeypatch) -> None:
+    _fake_media(monkeypatch)
+    store, service, runner, _jobs = _service(tmp_path)
+    project = _project(store)
+    project["assets"]["items"][0]["status"] = "rendered"
+    project["assets"]["items"][0]["image"]["path"] = str(tmp_path / "a.png")
+    (tmp_path / "a.png").write_bytes(b"png")
+    project["stages"]["g0"] = "confirmed"
+    project["stages"]["compile"] = "confirmed"
+    project["shots"] = [
+        {
+            "index": 1,
+            "title": "段1",
+            "durationS": 8.0,
+            "subjectIds": ["a1"],
+            "anchorIds": [],
+            "cuts": [
+                {"n": 1, "at": 0.0, "framing": "medium", "angle": "side-45", "camera": "static", "action": "x.", "dialogue": []}
+            ],
+            "ambient": "",
+            "music": "N/A",
+            "seam": "hard-cut",
+            "status": "pending",
+            "prompt": {"text": "subject_definitions:\n..."},
+            "attempts": 0,
+            "jobId": "",
+            "rawPath": "",
+            "videoPath": "",
+            "keepFrames": 0,
+            "generationFrames": 0,
+            "error": "",
+        }
+    ]
+    store.save(project)
+    service.start_render(project["id"])
+    settled = _wait(store, project["id"], lambda p: p["stages"]["render"] in {"done", "failed"})
+    assert settled["stages"]["render"] == "done", settled.get("final")
+    render_specs = [spec for spec in runner.specs if spec["mode"] == "ref2va-multi"]
+    assert len(render_specs) == 1
+    assert render_specs[0]["audio"]["mode"] == "generate"
+    assert render_specs[0]["refs"][0]["path"].endswith("a.png")
+    assert settled["shots"][0]["status"] == "succeeded"
+    assert settled["final"]["status"] == "done"
+
+
+def test_export_feed_writes_three_files(tmp_path: Path) -> None:
+    store, service, _runner, _jobs = _service(tmp_path)
+    project = _project(store)
+    project["assets"]["items"][0]["status"] = "rendered"
+    project["stages"]["compile"] = "confirmed"
+    project["shots"] = [
+        {
+            "index": 1,
+            "title": "摊牌",
+            "durationS": 8.0,
+            "prompt": {
+                "text": "subject_definitions:\nA\n\nsummary:\nB\n\nretention_analysis:\nC\n\ndetailed_description:\n[Shot 1] D\n\noverall_soundscape:\nE\n\nnon_diegetic_music:\nN/A"
+            },
+        }
+    ]
+    store.save(project)
+    result = service.export_feed(project["id"])
+    assert [item["name"] for item in result["files"]] == ["段01_8s_摊牌.txt", "图槽表.md", "清单.json"]
+    assert (tmp_path / "output" / "director" / project["id"] / "feed" / "清单.json").is_file()
+
+
+def test_confirm_requires_validation_and_sets_stale(tmp_path: Path) -> None:
+    store, service, _runner, _jobs = _service(tmp_path)
+    project = _project(store)
+    project["g0"]["styleBase"] = ""
+    store.save(project)
+    with pytest.raises(DirectorError) as caught:
+        service.confirm_stage(project["id"], "g0")
+    assert caught.value.code == "DIRECTOR_G0_INCOMPLETE"
+    project = store.load(project["id"])
+    project["g0"]["styleBase"] = "BASE_ANIME"
+    store.save(project)
+    done = service.confirm_stage(project["id"], "g0")
+    assert done["stages"]["g0"] == "confirmed"
+
+
+def test_skip_script_check_records_trail(tmp_path: Path) -> None:
+    store, service, _runner, _jobs = _service(tmp_path)
+    project = store.create(
+        title="凶宅",
+        entry="script",
+        script="顾深：你早就知道了。",
+        g0={"aspect": "9:16", "styleBase": "BASE_ANIME"},
+    )
+    project["stages"]["g0"] = "confirmed"
+    store.save(project)
+    result = service.skip_script_check(project["id"])
+    assert result["scriptCheck"]["status"] == "skipped"
+    assert result["scriptCheck"]["at"]
+    assert result["stages"]["script"] == "done"
+
+
+def test_open_llm_stage_rejects_when_llm_busy(tmp_path: Path) -> None:
+    store, service, _runner, _jobs = _service(tmp_path)
+    project = store.create(
+        title="凶宅",
+        entry="idea",
+        idea="x",
+        g0={"aspect": "9:16", "styleBase": "BASE_ANIME"},
+    )
+    service.llm_busy = True
+    with pytest.raises(DirectorError) as caught:
+        service.generate_stage(project["id"], "outline", {})
+    assert caught.value.code == "DIRECTOR_LLM_BUSY"
