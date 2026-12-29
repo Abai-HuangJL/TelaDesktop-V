@@ -151,6 +151,30 @@ def test_parse_assets_accepts_explicit_text_only_without_prompt() -> None:
     assert data["items"][0]["status"] == "text-only"
 
 
+def test_parse_assets_infers_text_only_when_model_omits_the_flag() -> None:
+    content = json.dumps(
+        {
+            "items": [
+                {
+                    "role": "character",
+                    "name": "Background voice",
+                    "seed": None,
+                    "aspect": None,
+                    "megapixels": None,
+                    "prompt": None,
+                    "definition": "An off-screen village voice.",
+                    "usage": "文字档兜底",
+                }
+            ]
+        }
+    )
+    data, defects, _warnings = director_prompt.parse_stage("assets", content, {"project": _project()})
+    assert defects == []
+    assert data["items"][0]["slot"] is None
+    assert data["items"][0]["textOnly"] is True
+    assert data["items"][0]["status"] == "text-only"
+
+
 def test_repair_instruction_accepts_string_defects_for_compile() -> None:
     text = director_prompt.repair_instruction(["缺少 summary"], json_only=False)
     assert "- 缺少 summary" in text

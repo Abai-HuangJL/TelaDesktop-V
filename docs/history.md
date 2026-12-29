@@ -141,7 +141,7 @@
 > 发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希；`dist\` 仅留安装包（免安装目录已按脚本移除）。
 > `build.ps1` / `installer\installer.nsi` 的 UTF-8 BOM 复核仍在（`EF BB BF`）。**未发布** GitHub Release。
 >
-> **构建记录（2026-12-29，`0.21.0`，资产阶段优化最终重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0` 完整流水线通过（前端、PyInstaller 47.7 MB、冒烟、NSIS）；冒烟健康检查通过（引擎未激活 / installable，RTX 5090 / 驱动 621.47）。产物：`dist\TelaDesktop-Setup-0.21.0.exe` **24,424,043 B**，SHA256 `0620CDCBC21B45EE8FB86D0E5E65004BF622E6FC4CB93A0A8DCB67DF45322960`，FileVersion/ProductVersion `0.21.0`；发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希。
+> **构建记录（2026-12-29，`0.21.0`，资产阶段优化最终重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0 -SkipWeb` 完整流水线通过（PyInstaller 47.7 MB、冒烟、NSIS；前端未改沿用上次 bundle）；冒烟健康检查通过（引擎未激活 / installable，RTX 5090 / 驱动 621.47）。产物：`dist\TelaDesktop-Setup-0.21.0.exe` **24,428,410 B**，SHA256 `E1D310E47D4FE9549B1618169EFC8F776F3FC80656941A78EB2CB8AC09024E5E`，FileVersion/ProductVersion `0.21.0`；发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希。
 >
 > **UI/UX 优化与大纲流式（2026-12-28，同版本）**：按 `ui-ux-pro-max` 做了一轮导演台视觉 / 交互重构：
 > 创建页入口改为 100% 等宽分段选项卡（`role=tablist`）；「一句话创意」升级为多行 `textarea`；
@@ -224,15 +224,16 @@
 > ⑧ 资产阶段优化：复现资产抽取失败，根因是 `textOnly` 文字档被校验成缺 `prompt`（以及缺角色
 > `seed`），触发“修复”重试，模型随后把追加了坏答案的上下文改成 16,384 tokens 循环，最终空答；
 > 实际首轮输出本身可用。修复：`normalize_assets` 保留显式 `textOnly`（不占图槽、`status=text-only`），
-> 校验跳过文字档的 prompt / seed；资产抽取接入 `director.stream` 流式并复用截断紧凑重试；
+> 校验跳过文字档的 prompt / seed；模型漏写 `textOnly` 但已给出 `prompt:null` 与
+> `usage:"文字档兜底"` 时，`asset_is_text_only()` 会按文字档推断，避免再次触发修复循环。资产抽取接入 `director.stream` 流式并复用截断紧凑重试；
 > 资产阶段三次仍有缺陷时返回 `DIRECTOR_STAGE_FAILED`，不落盘半成品。真机复测（Inkling-2-Mini，
 > 关闭思考）：`generate_director_stage` **attempts=1**、7 个资产、`defects=[]`、
 > `reasoning_events=0`（关闭思考预算 0 生效）。分步出图：`gen_stage` 只产出资产与提示词，
 > `POST …/assets/{assetId}/regenerate` 现在会调用 `start_assets(project_id, asset_id)` 只启动该图；
-> 资产表行内按钮为「生成 / 重出」，「生成全部图」只处理 pending；「新增帧锚图」改为弹窗（触发按钮
+> 资产表行内按钮为「生成 / 重出」，「生成全部图」处理 pending 与 failed；「新增帧锚图」改为弹窗（触发按钮
 > 位于「生成全部图」后），出图提示词改多行 textarea；`start_assets` 在用户新一次「生成全部图」时会把
-> `failed` 图槽重新置为 pending 再跑一次（同一轮内失败仍不循环重试）。全量 **1681 passed**（新增文字档
-> normalize / parse、单图生成、资产流式、失败资产重新发起等 5 条回归测试）。
+> `failed` 图槽重新置为 pending 再跑一次（同一轮内失败仍不循环重试）。全量 **1682 passed**（新增文字档
+> normalize / parse、漏写 `textOnly` 推断、单图生成、资产流式、失败资产重新发起等 6 条回归测试）。
 
 ## 0.20.0 图像 / 视频超分（2026-12-27）
 

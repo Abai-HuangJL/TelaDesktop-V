@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from . import paths
-from .director import DirectorError, normalize_assets
+from .director import DirectorError, asset_is_text_only, normalize_assets
 from .prompt_h3 import labels_for, sanitize_asset_briefs
 
 STAGES = ("outline", "script", "assets", "shots", "compile")
@@ -400,17 +400,23 @@ def _normalize_assets_stage(raw: Any, project: dict[str, Any]) -> tuple[dict[str
         if not isinstance(item, dict):
             defects.append({"code": "DIRECTOR_ASSET_INVALID", "message": f"第 {position} 个资产不是对象", "field": "items"})
             continue
-        text_only = bool(item.get("textOnly"))
+        text_only = asset_is_text_only(item)
         if str(item.get("role") or "") == "character" and not text_only and item.get("seed") in (None, ""):
             defects.append({"code": "DIRECTOR_ASSET_SEED_REQUIRED", "message": f"角色资产缺少 seed：{item.get('name')}", "field": "seed"})
         if not str(item.get("name") or "").strip():
             defects.append({"code": "DIRECTOR_ASSET_NAME_EMPTY", "message": f"第 {position} 个资产缺少名称", "field": "name"})
-        if not bool(item.get("textOnly")) and not str(item.get("prompt") or "").strip():
+        if not text_only and not str(item.get("prompt") or "").strip():
             defects.append({"code": "DIRECTOR_ASSET_PROMPT_EMPTY", "message": f"资产缺少出图提示词：{item.get('name')}", "field": "prompt"})
         if not str(item.get("definition") or "").strip():
             defects.append({"code": "DIRECTOR_ASSET_DEFINITION_EMPTY", "message": f"资产缺少 H3 定义：{item.get('name')}", "field": "definition"})
+    prepared = [
+        {**item, "textOnly": True}
+        if isinstance(item, dict) and asset_is_text_only(item) and not item.get("textOnly")
+        else item
+        for item in items
+    ]
     try:
-        normalized = normalize_assets(items, aspect=aspect)
+        normalized = normalize_assets(prepared, aspect=aspect)
     except DirectorError as exc:
         defects.append({"code": exc.code, "message": exc.message, "field": "items"})
         normalized = {"items": [], "budget": 9, "warnings": []}

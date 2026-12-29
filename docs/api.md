@@ -1097,7 +1097,8 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
   `segments[]`（每段 4–15 s，且 `episode`/`scene` 指向已存在的场次）；缺失或引用错误会进入最多
   3 次修复，仍不合格时返回 `DIRECTOR_STAGE_FAILED`，不会把只有分镜段、没有场次的残缺结果落盘。
 - 资产结构校验：`textOnly` 为 true 的条目保留 `slot=null`、`status="text-only"`，不要求 `prompt`
-  也不需要 `seed`；其余图槽条目仍要求 role/name/prompt/definition 与角色 seed。资产抽取遇到
+  也不需要 `seed`；其余图槽条目仍要求 role/name/prompt/definition 与角色 seed。模型漏写
+  `textOnly` 但 `prompt` 为空且 `slot` 为空（或 `usage` 标为文字档）时，自动按文字档处理。资产抽取遇到
   截断 / 非法 JSON 同样走紧凑重试，三次仍不合格返回 `DIRECTOR_STAGE_FAILED`。
 - 截断 / 非法 JSON 重试：本地请求在已关闭思考且没有推理内容时不再重复同一请求（避免无意义的
   「第二次生成」）；大纲 / 剧本阶段遇到 `finish_reason=length` 或非 JSON 时会丢弃坏答案，

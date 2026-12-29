@@ -180,6 +180,24 @@ def normalize_render(raw: Any) -> dict[str, Any]:
     return out
 
 
+def asset_is_text_only(raw: dict[str, Any]) -> bool:
+    """Treat a prompt-less, slot-less asset as a text-only fallback.
+
+    Models often follow the text-only contract semantically (``prompt: null``,
+    ``slot: null`` and ``usage: "文字档兜底"``) but forget the explicit
+    ``textOnly`` flag. Rejecting those entries as missing prompts sends the
+    stage into a repair loop that can exhaust the local context.
+    """
+    if bool(raw.get("textOnly")):
+        return True
+    if str(raw.get("prompt") or "").strip():
+        return False
+    usage = str(raw.get("usage") or "").lower()
+    if "文字" in usage or "text" in usage:
+        return True
+    return raw.get("slot") in (None, "")
+
+
 def normalize_assets(items: Any, *, aspect: str = "9:16", start_index: int = 0) -> dict[str, Any]:
     """Compact slots to ``1..9`` (in list order) and downgrade overflow entries."""
     source = [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
@@ -190,7 +208,7 @@ def normalize_assets(items: Any, *, aspect: str = "9:16", start_index: int = 0) 
         if role not in ASSET_ROLES:
             raise DirectorError(f"第 {offset} 个资产的角色不合法：{role}", "DIRECTOR_ASSET_ROLE_INVALID")
         defaults = _ROLE_DEFAULTS[role]
-        explicit_text_only = bool(raw.get("textOnly"))
+        explicit_text_only = asset_is_text_only(raw)
         try:
             megapixels = float(raw.get("megapixels") or defaults["megapixels"])
         except (TypeError, ValueError, OverflowError):
