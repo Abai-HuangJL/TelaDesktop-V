@@ -589,6 +589,14 @@ copies（1–10），「清空」等于不挂载。Viggle Remake 可以直接用
   页面上的「运行环境」卡片会列出每个已检测到的克隆模型、缺失的目录与路径。
 - **依赖**：audio.cpp 与 FFmpeg 都是必需项（FFmpeg 负责提取 / 规范化音频）。
   audio.cpp 可在设置 → 依赖中一键安装或指定本地目录；未安装时识别 / 克隆按钮不可用。
+- **预览与裁剪**：两个页面的素材输入槽位（语音识别的「音频 / 视频文件」、音色克隆的
+  「参考音色」）选中文件后会内嵌原生播放器预览（音频 / 视频按扩展名判断，无法播放时给出
+  降级提示；手动键入的路径也会通过路径探测被放行预览）。语音识别支持「裁剪音频」与
+  「裁剪视频」、音色克隆支持「裁剪音频」：弹窗内可拖动手柄选区间并试听 / 预览，确认后由
+  FFmpeg 切出新片段（音频 → 16 kHz 单声道 WAV；视频 → H.264 + AAC 的 MP4，奇数宽高会先
+  向下取偶，源无音轨则输出也无音轨）并自动回填输入槽位。裁剪产物是数据根下 `audio/trim/`
+  的临时片段（`clip-*.wav` / `clip-*.mp4`），只增不减，可自行清理；裁剪不是任务，不进入
+  队列，`tela serve` 运行时会提示先停止。
 - **产物**：`{TELA_OUTPUT_DIR}/audio/asr/<jobId>/`（`transcript.txt` / `transcript.srt`、
   `source.wav`、`meta.json`）与 `{TELA_OUTPUT_DIR}/audio/clone/<jobId>/`（`output.wav`、
   `reference.wav`、`meta.json`）。任务与 tela 渲染共用串行队列和 GPU 互斥；音频任务

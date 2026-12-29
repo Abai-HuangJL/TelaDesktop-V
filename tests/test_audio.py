@@ -285,6 +285,8 @@ def test_trim_video_builds_h264_mp4_and_writes_file(tmp_path: Path, monkeypatch:
     assert "yuv420p" in argv
     assert "aac" in argv
     assert "+faststart" in argv
+    # Odd source dimensions must be rounded down to even before libx264/yuv420p.
+    assert argv[argv.index("-vf") + 1] == "scale=trunc(iw/2)*2:trunc(ih/2)*2"
 
 
 def test_trim_video_rejects_invalid_interval(tmp_path: Path) -> None:

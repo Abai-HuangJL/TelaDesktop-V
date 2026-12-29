@@ -1160,6 +1160,11 @@ def trim_video(
             f"{end:.3f}",
             "-i",
             str(source),
+            # libx264 + yuv420p rejects odd width/height ("width not divisible
+            # by 2"); round the frame down to the largest even size so phone
+            # recordings and legacy captures trim instead of failing.
+            "-vf",
+            "scale=trunc(iw/2)*2:trunc(ih/2)*2",
             "-c:v",
             "libx264",
             "-pix_fmt",

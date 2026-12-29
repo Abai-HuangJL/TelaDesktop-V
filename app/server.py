@@ -4209,7 +4209,13 @@ def create_app(ctx: AppContext) -> FastAPI:
 
     @app.post("/api/fs/probe")
     async def fs_probe(payload: ProbePayload) -> dict[str, Any]:
-        return await run_in_threadpool(_probe_path, payload.path)
+        result = await run_in_threadpool(_probe_path, payload.path)
+        # A path typed by hand is checked here, not picked through the native
+        # dialog (which remembers it in MediaGuard).  Remember an existing
+        # media file too, otherwise inline previews of it get 403.
+        if result.get("isFile"):
+            ctx.media.remember(result["path"])
+        return result
 
     @app.post("/api/fs/reveal")
     async def fs_reveal(payload: RevealPayload) -> dict[str, Any]:

@@ -393,6 +393,7 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 | GET | `/api/audio/status` | audio.cpp 依赖（浅探测，60 秒缓存；不启动 CUDA）、音频模型状态（`models.clones` 列出全部音色克隆模型）、`renderBusy` / `serveRunning` |
 | POST | `/api/audio/asr` | `{ sourcePath, language, outputFormat: "text" \| "srt", title? }` → `{ job }`；音频或视频（视频先由 FFmpeg 抽取 16 kHz 单声道 WAV），SRT 需要 `Qwen3-ForcedAligner-0.6B-GGUF` 且语言不能是 `auto` |
 | POST | `/api/audio/clone` | `{ referencePath, referenceText? ≤ 1000 字, text ≤ 1000 字, language, title?, seed?, model?, emoText? ≤ 200 字, emoVector?[8], emoAlpha?, useRandom?, durationFactor?, instruct? ≤ 200 字, stylePrefix? ≤ 100 字 }` → `{ job }`；`referenceText` 是参考音频里说的文字，存在时通过 `--reference-text` 交给模型（F5-TTS / Qwen3 TTS / CosyVoice3 会使用，IndexTTS2 忽略）；`model` 是 `audio_models/tts` 下的模型目录名（省略时用默认模型，优先 `IndexTTS2.5-GGUF`）。情感/风格参数按家族差异化下发：IndexTTS2 走情感参数（`emoText` 情感描述、`emoVector` 八维向量 `[happy, angry, sad, afraid, disgusted, melancholic, surprised, calm]` 各维度 0–1 且**各维度之和 ≤ 1.0**、全 0 视为未设置、`emoText` 与 `emoVector` **互斥**（同时非空返回 `AUDIO_EMO_SOURCE_CONFLICT`）、`emoAlpha` 情感强度 0.0–1.0、`useRandom` 情绪随机性、`durationFactor` 语速 0.5–2.0，仅在模型 `options.request` 声明对应 option 时下发，且 `emoAlpha=1.0` / `durationFactor=1.0` 这两个引擎默认值不额外下发）；CosyVoice3 走 `instruct` 自然语言指令（后端补 `<|endofprompt|>` 结束符，切换 `template_name=instruct`；仅非空指令才下发，空指令不会切模板）；VoxCPM2 走 `stylePrefix` 风格前缀（作为括号前缀拼到朗读文本开头）；参考音频统一转 WAV 后由所选 TTS 模型合成 |
+| POST | `/api/audio/trim` | `{ sourcePath, startSec, endSec }` → `{ path, name, durationS, sizeBytes }`：用 FFmpeg 切出源媒体的 `[startSec, endSec)` 片段（区间按 ffprobe 时长夹取，非法区间 / 不足 0.05 秒返回 `AUDIO_TRIM_RANGE`，FFmpeg 失败返回 `AUDIO_TRIM_FAILED`）。按扩展名分流：视频源重编码为 H.264 + AAC 的 MP4（`yuv420p`、`+faststart`，奇数宽高会先向下取偶；源无音轨则输出也无音轨），音频源转 16 kHz 单声道 WAV。产物写入 `{TELA_DATA}/audio/trim/clip-<时间戳>.{mp4,wav}`（`{TELA_DATA}` 即数据根目录），由前端的「裁剪音频 / 裁剪视频」对话框（`AudioTrimDialog` / `VideoTrimDialog`）调用；需要 FFmpeg（缺失 `AUDIO_FFMPEG_MISSING`），`tela serve` 运行中拒绝（`AUDIO_SERVE_BUSY`）。该端点不创建任务，只返回裁好的文件路径，由页面回填到输入槽位 |
 | GET | `/api/audio/jobs/{job_id}/files/{name}` | 读取本任务产物：`source.wav` / `reference.wav` / `transcript.txt` / `transcript.srt` / `output.wav` / `meta.json`；仅允许白名单文件名，未知任务或非音频任务 404 |
 | POST | `/api/audio/jobs/{job_id}/save` | `{ name, path }`：把指定产物复制到用户通过原生保存对话框选择的位置（WebView2 不触发 `<a download>`）；缺扩展名时补上产物扩展名，返回 `{ ok, path, sizeBytes }` |
 
@@ -437,6 +438,14 @@ GPU 串行锁（同一个 `JobStore` 与 SSE 事件流，`mode` 为 `audio-asr` 
 分派到音频执行器。产物落在 `{TELA_OUTPUT_DIR}/audio/{asr,clone}/<jobId>/`；任务详情与
 进度仍通过 `/api/jobs/{id}` 读取。SRT 由应用把词级 JSON 分组生成（UTF-8 BOM + CRLF），
 CLI 只负责输出 ASR 文本与词时间戳。
+
+`POST /api/audio/trim` 的裁剪产物是页面自己消费的临时片段（不是任务产物）：放在数据根的
+`audio/trim/` 下，路径在 `/api/media/preview` 的允许根之内，因此保存 / 回填后可以直接内嵌预览；
+该目录只增不减，用户可自行清理，不影响任务记录。
+
+`POST /api/fs/probe` 探测到存在的媒体文件后会把路径加入进程内 `MediaGuard`，
+所以**手动在输入框里键入**的素材路径（不走原生选择框）同样能通过 `/api/media/preview`
+内嵌预览；非媒体文件与不存在的路径不会被记住。
 
 ### 3.3 提示词助手（云端 / 本地）
 
