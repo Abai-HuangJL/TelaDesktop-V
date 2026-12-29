@@ -114,32 +114,30 @@ export function AudioAsrPage({ onNavigate }: { onNavigate: (hash: string) => voi
                     },
                   ]}
                   hint="支持常见音频格式与 mp4 / mov / mkv / webm 等视频格式。"
+                  extraActions={
+                    <>
+                      {mediaKind(sourcePath) === "audio" && (
+                        <Button
+                          variant="ghost"
+                          icon={<Scissors size={14} />}
+                          onClick={() => setTrimOpen(true)}
+                        >
+                          裁剪音频
+                        </Button>
+                      )}
+                      {mediaKind(sourcePath) === "video" && (
+                        <Button
+                          variant="ghost"
+                          icon={<Scissors size={14} />}
+                          onClick={() => setVideoTrimOpen(true)}
+                        >
+                          裁剪视频
+                        </Button>
+                      )}
+                    </>
+                  }
                 />
                 <MediaFilePreview path={sourcePath} />
-                {mediaKind(sourcePath) === "audio" && (
-                  <div className="trim-action-row">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      icon={<Scissors size={14} />}
-                      onClick={() => setTrimOpen(true)}
-                    >
-                      裁剪音频
-                    </Button>
-                  </div>
-                )}
-                {mediaKind(sourcePath) === "video" && (
-                  <div className="trim-action-row">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      icon={<Scissors size={14} />}
-                      onClick={() => setVideoTrimOpen(true)}
-                    >
-                      裁剪视频
-                    </Button>
-                  </div>
-                )}
               </label>
 
               <AudioTrimDialog
