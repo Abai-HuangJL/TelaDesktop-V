@@ -1010,7 +1010,8 @@ export interface Spec {
 
 export interface SpecIssue {
   code: string;
-  ruleId: number;
+  /** Rule number from the backend validator; absent for page-local checks. */
+  ruleId?: number;
   level: "block" | "warn" | "info";
   field?: string;
   message: string;

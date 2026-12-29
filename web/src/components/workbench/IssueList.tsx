@@ -25,7 +25,7 @@ export function IssueList({
   compact?: boolean;
 }) {
   const ordered = useMemo(
-    () => [...issues].sort((a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level] || a.ruleId - b.ruleId),
+    () => [...issues].sort((a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level] || (a.ruleId ?? 9999) - (b.ruleId ?? 9999)),
     [issues],
   );
 
@@ -62,9 +62,11 @@ export function IssueList({
             </span>
             <div className="issue-body">
               <div className="issue-head">
-                <Badge tone={issue.level === "block" ? "danger" : issue.level === "warn" ? "warn" : "neutral"}>
-                  R{issue.ruleId}
-                </Badge>
+                {issue.ruleId != null && (
+                  <Badge tone={issue.level === "block" ? "danger" : issue.level === "warn" ? "warn" : "neutral"}>
+                    R{issue.ruleId}
+                  </Badge>
+                )}
                 <span className="issue-message">{issue.message}</span>
               </div>
               {issue.hint && <div className="issue-hint">{issue.hint}</div>}
@@ -129,19 +131,21 @@ export function IssueModal({
   issues,
   onFix,
   onNavigate,
+  description = "以本机引擎能力与模型目录为准。阻断项需处理后才能入队，警告不影响入队。",
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   issues: SpecIssue[];
   onFix?: (issue: SpecIssue) => void;
   onNavigate?: (hash: string) => void;
+  description?: string;
 }) {
   return (
     <Modal
       open={open}
       onOpenChange={onOpenChange}
       title="校验结果"
-      description="以本机引擎能力与模型目录为准。阻断项需处理后才能入队，警告不影响入队。"
+      description={description}
       size="lg"
       footer={
         <Button variant="secondary" onClick={() => onOpenChange(false)}>

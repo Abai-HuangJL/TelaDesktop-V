@@ -1,10 +1,10 @@
 import { useMutation } from "@tanstack/react-query";
-import { AudioWaveform, Play, Scissors, Sparkles, UserRound, Heart } from "lucide-react";
+import { AudioWaveform, ListChecks, Play, Scissors, Sparkles, UserRound, Heart } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../lib/api";
 import { useAudioStatus, useJob } from "../lib/queries";
 import { basename } from "../lib/format";
-import type { AudioModelStatus } from "../lib/types";
+import type { AudioModelStatus, SpecIssue } from "../lib/types";
 import { PathPicker } from "../components/PathPicker";
 import { MediaFilePreview } from "../components/audio/MediaFilePreview";
 import { AudioTrimDialog } from "../components/audio/AudioTrimDialog";
@@ -21,6 +21,7 @@ import {
   Switch,
   usePageMeta,
 } from "../components/ui";
+import { IssueModal } from "../components/workbench/IssueList";
 import { toast } from "../stores/toasts";
 
 const MAX_TEXT = 1000;
@@ -107,6 +108,7 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
   const [seed, setSeed] = useState("");
   const [model, setModel] = useState("");
   const [jobId, setJobId] = useState<string | null>(null);
+  const [issueOpen, setIssueOpen] = useState(false);
 
   // Emotion control (IndexTTS2). The three sources are mutually exclusive;
   // whichever is non-empty is sent. Controls follow the model's spec capability.
@@ -258,6 +260,118 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
       : null;
 
   const emotionOk = !emoTextOverLimit && !emoVectorOverSum && !instructOverLimit;
+  // Same shape as the workbench validator so the shared IssueModal can list
+  // every reason the "开始克隆" button is disabled.  ruleId is omitted: these
+  // are page-local checks, not backend V-rules.
+  const issues: SpecIssue[] = [];
+  if (!depOk) {
+    issues.push({
+      code: "AUDIO_DEP_MISSING",
+      level: "block",
+      message: "audio.cpp 未安装或不可用",
+      hint: "到「设置 → 依赖」安装 audio.cpp，或指定本地 audio.cpp 目录",
+      fix: { kind: "openSettings", label: "打开依赖设置", route: "#/settings/tools" },
+    });
+  }
+  if (!cloneOk) {
+    issues.push({
+      code: "AUDIO_MODEL_MISSING",
+      level: "block",
+      message: selectedModel ? `缺少音频模型：${selectedModel.displayName || selectedModel.directory}` : "未检测到音色克隆模型",
+      hint: `请把 TTS 模型目录放到 ${status?.models.ttsRoot || "audio_models/tts"}（每个模型一个子目录，内含 GGUF 权重）`,
+      fix: { kind: "openSettings", label: "打开依赖设置", route: "#/settings/tools" },
+    });
+  }
+  if (!referencePath.trim()) {
+    issues.push({
+      code: "AUDIO_REFERENCE_MISSING",
+      level: "block",
+      field: "audio.reference",
+      message: "没有选择参考音色",
+      hint: "上传 5–15 秒、单人、无背景音乐的参考音频",
+    });
+  }
+  if (!referenceTextOk) {
+    issues.push({
+      code: "AUDIO_REFERENCE_TEXT_REQUIRED",
+      level: "block",
+      field: "audio.referenceText",
+      message: "当前模型必须填写参考内容",
+      hint: "填写参考音频里说的文字；可点击「提取音频内容」用 ASR 自动识别后核对",
+    });
+  }
+  if (referenceOverLimit) {
+    issues.push({
+      code: "AUDIO_REFERENCE_TEXT_TOO_LONG",
+      level: "block",
+      field: "audio.referenceText",
+      message: `参考内容不能超过 ${MAX_REFERENCE_TEXT} 字`,
+      hint: `当前 ${referenceChars} 字`,
+    });
+  }
+  if (!text.trim()) {
+    issues.push({
+      code: "AUDIO_TEXT_EMPTY",
+      level: "block",
+      field: "audio.text",
+      message: "目标文本不能为空",
+      hint: "输入要让参考音色朗读的文本",
+    });
+  }
+  if (overLimit) {
+    issues.push({
+      code: "AUDIO_TEXT_TOO_LONG",
+      level: "block",
+      field: "audio.text",
+      message: `目标文本不能超过 ${MAX_TEXT} 字`,
+      hint: `当前 ${charCount} 字`,
+    });
+  }
+  if (emoTextOverLimit) {
+    issues.push({
+      code: "AUDIO_EMO_TEXT_TOO_LONG",
+      level: "block",
+      field: "audio.emoText",
+      message: `情感描述不能超过 ${MAX_EMO_TEXT} 字`,
+      hint: `当前 ${emoTextChars} 字`,
+    });
+  }
+  if (emoVectorOverSum) {
+    issues.push({
+      code: "AUDIO_EMO_VECTOR_SUM",
+      level: "block",
+      field: "audio.emoVector",
+      message: `情感向量各维度之和不能超过 ${MAX_EMO_VECTOR_SUM}`,
+      hint: `当前 ${emoVectorSum.toFixed(2)}`,
+    });
+  }
+  if (instructOverLimit) {
+    issues.push({
+      code: "AUDIO_INSTRUCT_TOO_LONG",
+      level: "block",
+      field: "audio.instruct",
+      message: `指令不能超过 ${MAX_INSTRUCT_TEXT} 字`,
+      hint: `当前 ${instructChars} 字`,
+    });
+  }
+  if (stylePrefixOverLimit) {
+    issues.push({
+      code: "AUDIO_STYLE_PREFIX_TOO_LONG",
+      level: "block",
+      field: "audio.stylePrefix",
+      message: `风格描述不能超过 ${MAX_STYLE_PREFIX} 字`,
+      hint: `当前 ${stylePrefixChars} 字`,
+    });
+  }
+  if (serveBlocked) {
+    issues.push({
+      code: "AUDIO_SERVE_BUSY",
+      level: "block",
+      message: "tela serve 正在运行",
+      hint: "音频推理与 tela serve 共用同一块 GPU；请先到「服务」页停止 serve",
+      fix: { kind: "openSettings", label: "打开服务页", route: "#/serve" },
+    });
+  }
   const canSubmit =
     depOk &&
     cloneOk &&
@@ -409,6 +523,16 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
           </p>
         </div>
         <div className="dub-head-actions">
+          {!canSubmit && (
+            <Button
+              variant="ghost"
+              icon={<ListChecks size={14} />}
+              onClick={() => setIssueOpen(true)}
+              title="查看校验结果"
+            >
+              校验详情
+            </Button>
+          )}
           <Button
             variant="primary"
             icon={<Play size={14} />}
@@ -454,7 +578,7 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
                 </span>
               </label>
 
-              <label className="field">
+              <label className="field" data-field="audio.reference">
                 <span className="field-label">参考音色</span>
                 <PathPicker
                   value={referencePath}
@@ -486,7 +610,7 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
                 onTrimmed={changeReference}
               />
 
-              <div className="field">
+              <div className="field" data-field="audio.referenceText">
                 <div className="field-head">
                   <span className="field-label">参考内容</span>
                   <Button
@@ -523,7 +647,7 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
                 </span>
               </div>
 
-              <label className="field">
+              <label className="field" data-field="audio.text">
                 <span className="field-label">目标文本</span>
                 <textarea
                   ref={textRef}
@@ -604,7 +728,7 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
                   </div>
 
                   {emoMode === "text" && (
-                    <label className="field">
+                    <label className="field" data-field="audio.emoText">
                       <span className="field-label">情感描述</span>
                       <textarea
                         className="input textarea"
@@ -621,7 +745,7 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
                   )}
 
                   {emoMode === "vector" && (
-                    <div className="emotion-vector">
+                    <div className="emotion-vector" data-field="audio.emoVector">
                       {EMO_DIMENSIONS.map((dim, index) => (
                         <div className="emotion-vector-item" key={dim.key}>
                           <div className="field-head">
@@ -718,7 +842,7 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
                       <Sparkles size={14} /> 指令与标签（可选）
                     </span>
                   </div>
-                  <label className="field">
+                  <label className="field" data-field="audio.instruct">
                     <span className="field-label">自然语言指令（instruct）</span>
                     <Input
                       value={instruct}
@@ -774,7 +898,7 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
                       <Sparkles size={14} /> 风格描述（可选）
                     </span>
                   </div>
-                  <label className="field">
+                  <label className="field" data-field="audio.stylePrefix">
                     <span className="field-label">风格前缀</span>
                     <Input
                       value={stylePrefix}
@@ -799,6 +923,14 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
           <AudioStatusCard status={status} loading={statusQuery.isLoading} models={["clone"]} onNavigate={onNavigate} />
         </aside>
       </div>
+
+      <IssueModal
+        open={issueOpen}
+        onOpenChange={setIssueOpen}
+        issues={issues}
+        onNavigate={onNavigate}
+        description="校验不通过时不能开始克隆；按提示补齐后即可提交。"
+      />
     </div>
   );
 }

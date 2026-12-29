@@ -582,6 +582,9 @@ copies（1–10），「清空」等于不挂载。Viggle Remake 可以直接用
   会列出 `audio_models/tts/` 下全部支持克隆的模型（如 IndexTTS2.5、CosyVoice3），切换后
   语言选项随模型的 `languages` 更新；模型不接受语言或种子参数时对应控件会禁用（例如
   CosyVoice3 由模型自行识别语言），命令行只传模型声明支持的参数。任务会记录所选模型。
+  校验不通过（依赖 / 模型缺失、未选参考音色、CosyVoice3 缺参考内容、文本或参数超限、
+  `tela serve` 运行中等）时，「开始克隆」旁会出现「校验详情」入口，弹窗按与工作台相同的
+  样式列出每条原因、提示与定位字段；校验通过后入口收起。
 - **模型目录**：固定为 `{TELA_MODELS}/audio_models/`，逐个目录放置：
   `Qwen3-ASR-1.7B-GGUF/`、`Qwen3-ForcedAligner-0.6B-GGUF/`（可选）；
   音色克隆模型放在 `audio_models/tts/` 下，每个模型一个子目录，例如
