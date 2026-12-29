@@ -69,8 +69,8 @@
 | ✅ | 配音：`#/tools/dub` 单视频 + 提示词，只重生成音频；提示词区「AI 优化」按 `--dub` 规范改写（只写声音层、`<d>[语言]` 台词、2–3 词/秒），规范见 [`docs/usage.md`](usage.md) |
 | ✅ | AI 优化输出语言：H3 / 配音 / FaceFix 均可选中 / English，设置里可保存默认值，`meta.outputLanguage` 回显 |
 | ✅ | 运行时依赖：首次向导与设置页检测 llama.cpp / audio.cpp / FFmpeg，全局已装直接复用，未装可一键安装到应用目录；audio.cpp 支持指定本地目录 / `audiocpp_cli.exe` |
-| ✅ | 音频 · 语音识别（`#/audio/asr`）：选择音频或视频（视频先经 FFmpeg 提取 16 kHz 音轨），用 audio.cpp 的 Qwen3-ASR 转写；支持纯文本与 SRT 字幕（Qwen3-ForcedAligner 词级时间轴），SRT 需显式选择语言 |
-| ✅ | 音频 · 音色克隆（`#/audio/clone`）：参考音色 + 参考内容（可一键用 ASR 提取）+ 最多 1000 字目标文本，从 `audio_models/tts/` 检测并切换 TTS 模型（IndexTTS2.5 / CosyVoice3 / F5-TTS 等，语言随模型更新），分段合成并输出 WAV 到 `{TELA_OUTPUT_DIR}/audio/clone/<jobId>/` 与任务产物 |
+| ✅ | 音频 · 语音识别（`#/audio/asr`）：选择音频或视频（视频先经 FFmpeg 提取 16 kHz 音轨），用 audio.cpp 的 Qwen3-ASR 转写；支持纯文本与 SRT 字幕（Qwen3-ForcedAligner 词级时间轴），SRT 需显式选择语言；输入槽内嵌预览，可裁剪音频 / 视频（`POST /api/audio/trim`，产物落 `audio/trim/`，按钮在「打开」与「复制」之间） |
+| ✅ | 音频 · 音色克隆（`#/audio/clone`）：参考音色 + 参考内容（可一键用 ASR 提取；F5-TTS / CosyVoice3 必填）+ 最多 1000 字目标文本，从 `audio_models/tts/` 检测并切换 TTS 模型（IndexTTS2.5 / CosyVoice3 / VoxCPM2 / F5-TTS 等，语言与情感 / 风格控件按家族切换：IndexTTS2 情感参数、CosyVoice3 `instruct` + 正文标签、VoxCPM2 `stylePrefix`），分段合成并输出 WAV 到 `{TELA_OUTPUT_DIR}/audio/clone/<jobId>/` 与任务产物；参考音色内嵌预览与裁剪；校验不通过时「开始克隆」旁有「校验详情」入口 |
 | ✅ | RefMod：`#/tools/refmod` 三步构建向导（参考 → 概念/保留度 → 预检），已有列表支持重命名 / 回收站 / 定位；生成页可挂载多个 RefMod（strength / copies） |
 | ✅ | RefMod 批量创建（一图一任务，最多 50）与外部 `.safetensors` 导入（校验 `refmod_meta`，同名可覆盖） |
 | ✅ | 局部重绘 / FaceFix（`#/tools/inpaint`）：图片 / 视频画布（跟随画布几何）、遮罩导入与 `invert/grow/feather`、`denoise` / `diff-diffusion`、FaceFix、原音轨保留、结果对比；规则 `V34`。**未做**：画刷绘制、逐帧视频遮罩、latent 画布 UI |

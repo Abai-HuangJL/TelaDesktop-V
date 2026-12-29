@@ -16,6 +16,40 @@
 
 ---
 
+## 0.20.1 音色克隆与音频工作台（2026-12-30）
+
+> 版本号自 0.20.0 起未变（`0.20.0 -> 0.20.1`），本版是音频侧的一次集中交付：
+> **① 音色克隆按模型家族切换情感 / 风格控制面板**（合并 PR #23 + 审查修复）：IndexTTS2
+> 走情感参数（`emoText` / 八维 `emoVector` / `emoAlpha` / `useRandom` / `durationFactor`），
+> CosyVoice3 走 `instruct`（自动补 `<|endofprompt|>`、切 `template_name=instruct`）并新增
+> 官方白名单正文标签插入（`<strong>`、`<laughter>`、`[breath]`、`[quick_breath]`、`[sigh]`），
+> VoxCPM2 走 `stylePrefix` 括号前缀；`/api/audio/status` 为每个克隆模型返回能力位
+> （`supportsEmoText` / `supportsEmoVector` / `supportsEmoAlpha` / `supportsRandom` /
+> `supportsDurationFactor` / `supportsEmotion` / `supportsInstruct` / `supportsStylePrefix`），
+> CLI 只下发模型 `options.request` 声明的参数；`emoText` 与 `emoVector` 互斥
+> （`AUDIO_EMO_SOURCE_CONFLICT`），向量之和 ≤ 1.0、全 0 视为未设置，引擎默认值
+> `emoAlpha=1.0` / `durationFactor=1.0` 不额外下发；旧模型返回 `legacyModel` 标记。
+> **② CosyVoice3 参考内容必填**：家族始终 `requiresReferenceText=true`（无论权重头是否标
+> `required`），为空时入队前返回 `AUDIO_REFERENCE_TEXT_REQUIRED`，其他模型仍可选。
+> **③ 音频 / 视频内嵌预览与裁剪**（合并 PR #24 + 审查修复）：`MediaFilePreview` 内嵌原生
+> 播放器；`AudioTrimDialog`（Canvas 波形、手柄选区、试听）与 `VideoTrimDialog`（`<video>`
+> 预览 + 时间轴选区）确认后由 FFmpeg 裁剪；新端点 `POST /api/audio/trim` 按扩展名分流
+> （音频 → 16 kHz 单声道 WAV；视频 → H.264 + AAC 的 MP4，`yuv420p` + `faststart`，奇数宽高
+> 加 `scale=trunc(iw/2)*2:trunc(ih/2)*2` 取偶），产物落 `{TELA_DATA}/audio/trim/`；
+> `/api/fs/probe` 把已存在的媒体文件加入 `MediaGuard`，手输路径也可预览。
+> **④ 音色克隆「校验详情」入口**：`!canSubmit` 时按钮旁出现入口，复用工作台
+> `IssueModal`（`SpecIssue.ruleId` 改为可选，页面本地校验无 R 编号），相关字段加
+> `data-field` 定位。
+> **⑤ 裁剪按钮移到「打开」与「复制」之间**：`PathPicker` 新增 `extraActions` 槽位，
+> 语音识别（裁剪音频 / 裁剪视频）与音色克隆（裁剪音频）接入。
+>
+> 验证：`pytest` **1626 passed**；`tsc --noEmit` 0 error；`pnpm build` 通过；
+> `build.ps1 -Version 0.20.1` 完整流水线通过，冒烟 `/api/health` 为 `version 0.20.1`；
+> 安装包 24,175,500 B，SHA256
+> `AB5CC93D36C48B9F402952555A12C9440B926B239C4B1E27D139CEAC4BECCE77`
+> （`F:\TelaStudio-发布` 同哈希）。真实 ffmpeg 验证裁剪：音频 0.4–2.8 s → 2.4 s，视频
+> 2–5 s → 3.0 s（带 / 无音轨均正常，奇数宽高源裁剪成功）。详见 `docs/release-0.20.1.md`。
+
 ## 0.20.0 图像 / 视频超分（2026-12-27）
 
 > 新增独立超分能力：隐藏模式 `upscale`（`MODE_META` 标签「图像/视频超分」、`inputs`/`requires`
