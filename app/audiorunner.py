@@ -251,6 +251,16 @@ class AudioRunner:
             duration_factor_value = validate_duration_factor(duration_factor)
             instruct_value = validate_instruct(instruct)
             style_prefix_value = validate_style_prefix(style_prefix)
+            # Emotion text and vector are mutually exclusive (upstream API and
+            # the UI treat them as alternative sources).  Reject the ambiguous
+            # combination at the API boundary instead of silently picking one;
+            # ``build_clone_argv`` still keeps the vector if a stored spec has
+            # both (for example an imported old job).
+            if emo_text_value and emo_vector_value:
+                raise AudioError(
+                    "情感描述（emoText）与情感向量（emoVector）不能同时设置",
+                    "AUDIO_EMO_SOURCE_CONFLICT",
+                )
             if not self._ffmpeg():
                 raise AudioError("需要 FFmpeg 来规范化参考音色", "AUDIO_FFMPEG_MISSING")
             dep, models = self._preflight("clone", model=model)

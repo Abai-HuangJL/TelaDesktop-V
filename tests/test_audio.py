@@ -343,6 +343,61 @@ def test_clone_argv_emotion_vector_format(tmp_path: Path) -> None:
     assert not any(item.startswith("emotion_text=") for item in argv)
 
 
+def test_clone_argv_emotion_defaults_are_not_emitted(tmp_path: Path) -> None:
+    # emotion_alpha=1 and duration_scale=1 are the engine defaults, so the
+    # command stays clean when the user did not move the sliders.
+    argv = audio.build_clone_argv(
+        exe=tmp_path / "audiocpp_cli.exe",
+        model_dir=tmp_path / "models" / "IndexTTS2.5-GGUF",
+        reference_path=tmp_path / "ref.wav",
+        text="你好",
+        out_path=tmp_path / "out.wav",
+        language="auto",
+        backend="cuda",
+        family="index_tts2",
+        request_options=("emotion_alpha", "duration_scale"),
+        emo_alpha=1.0,
+        duration_factor=1.0,
+    )
+    assert not any(item.startswith(("emotion_alpha=", "duration_scale=")) for item in argv)
+
+
+def test_clone_argv_omits_zero_emotion_vector(tmp_path: Path) -> None:
+    # An untouched vector page sends [0]*8; it must behave as "not set"
+    # instead of overriding the reference voice's emotion with an empty blend.
+    argv = audio.build_clone_argv(
+        exe=tmp_path / "audiocpp_cli.exe",
+        model_dir=tmp_path / "models" / "IndexTTS2.5-GGUF",
+        reference_path=tmp_path / "ref.wav",
+        text="你好",
+        out_path=tmp_path / "out.wav",
+        language="auto",
+        backend="cuda",
+        family="index_tts2",
+        request_options=("emotion_vector",),
+        emo_vector=[0.0] * 8,
+    )
+    assert not any(item.startswith("emotion_vector=") for item in argv)
+
+
+def test_clone_argv_omits_empty_instruct_sentinel(tmp_path: Path) -> None:
+    # An instruction that trims to empty must not emit template_name=instruct
+    # plus the sentinel-only prompt (the engine would wrap an empty prompt).
+    argv = audio.build_clone_argv(
+        exe=tmp_path / "audiocpp_cli.exe",
+        model_dir=tmp_path / "models" / "CosyVoice3-GGUF",
+        reference_path=tmp_path / "ref.wav",
+        text="你好",
+        out_path=tmp_path / "out.wav",
+        language="auto",
+        backend="cuda",
+        family="cosyvoice3",
+        request_options=("template_name", "instruct"),
+        instruct=f"  {audio.END_OF_PROMPT}  ",
+    )
+    assert not any(item.startswith(("template_name=", "instruct=")) for item in argv)
+
+
 def test_clone_argv_omits_emotion_for_unsupported_family(tmp_path: Path) -> None:
     argv = audio.build_clone_argv(
         exe=tmp_path / "audiocpp_cli.exe",
@@ -489,7 +544,8 @@ def test_audio_model_family_capability_flags(tmp_path: Path) -> None:
 
 def test_legacy_indextts_fallback_does_not_open_instruct_panel(tmp_path: Path) -> None:
     # An old checkpoint with no embedded option list falls back to IndexTTS2
-    # compatibility; the CosyVoice3 instruct panel must still stay closed.
+    # compatibility; the CosyVoice3 instruct panel must still stay closed and
+    # the model is flagged as legacy so the UI can warn about the assumption.
     root = tmp_path / "models" / "audio_models"
     _tts_model(root, "IndexTTS2.5-GGUF", family="index_tts2", request_options=None)
     public = audio.models_public(tmp_path / "models")
@@ -497,6 +553,29 @@ def test_legacy_indextts_fallback_does_not_open_instruct_panel(tmp_path: Path) -
     assert model["supportsEmotion"] is True
     assert model["supportsInstruct"] is False
     assert model["supportsStylePrefix"] is False
+    assert model["legacyModel"] is True
+
+
+def test_modern_model_is_not_flagged_legacy(tmp_path: Path) -> None:
+    root = tmp_path / "models" / "audio_models"
+    _tts_model(
+        root,
+        "IndexTTS2.5-GGUF",
+        family="index_tts2",
+        request_options=("emotion_text", "emotion_vector"),
+    )
+    public = audio.models_public(tmp_path / "models")
+    assert public["clones"][0]["legacyModel"] is False
+
+
+def test_voxcpm2_style_prefix_requires_declared_option(tmp_path: Path) -> None:
+    root = tmp_path / "models" / "audio_models"
+    _tts_model(root, "VoxCPM2-GGUF", family="voxcpm2", request_options=("reference_text",))
+    _tts_model(root, "VoxCPM2-Empty-GGUF", family="voxcpm2", request_options=())
+    public = audio.models_public(tmp_path / "models")
+    flags = {item["directory"]: item["supportsStylePrefix"] for item in public["clones"]}
+    assert flags["VoxCPM2-GGUF"] is True
+    assert flags["VoxCPM2-Empty-GGUF"] is False
 
 
 def test_instruct_and_style_prefix_length_validation() -> None:
@@ -514,6 +593,18 @@ def test_emo_vector_rejects_wrong_dimension() -> None:
     with pytest.raises(audio.AudioError) as exc:
         audio.validate_emo_vector([0.1, 0.2, 0.3])
     assert exc.value.code == "AUDIO_EMO_VECTOR_INVALID"
+
+
+def test_emo_vector_sum_is_capped_and_zero_vector_means_unset() -> None:
+    assert audio.validate_emo_vector([0.0] * 8) is None
+    assert audio.validate_emo_vector(None) is None
+    with pytest.raises(audio.AudioError) as exc:
+        audio.validate_emo_vector([0.5] * 8)
+    assert exc.value.code == "AUDIO_EMO_VECTOR_SUM"
+    # A full-weight single dimension is still fine.
+    assert audio.validate_emo_vector([1.0, 0, 0, 0, 0, 0, 0, 0]) == [
+        1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    ]
 
 
 def test_emo_alpha_and_duration_factor_bounds() -> None:
@@ -829,7 +920,6 @@ def test_runner_clone_forwards_emotion_options(tmp_path: Path, monkeypatch) -> N
         str(reference),
         "你好",
         emo_text="激动",
-        emo_vector=[0.9, 0, 0, 0, 0, 0, 0, 0.1],
         emo_alpha=0.6,
         use_random=True,
         duration_factor=1.1,
@@ -838,20 +928,61 @@ def test_runner_clone_forwards_emotion_options(tmp_path: Path, monkeypatch) -> N
     assert finished["status"] == "succeeded", finished.get("error")
     spec = finished["spec"]
     assert spec["emoText"] == "激动"
-    assert spec["emoVector"] == [0.9, 0, 0, 0, 0, 0, 0, 0.1]
+    assert spec["emoVector"] is None
     assert spec["emoAlpha"] == 0.6
     assert spec["useRandom"] is True
     assert spec["durationFactor"] == 1.1
     argv = finished["argv"]
     assert "use_emotion_text=true" in argv
     assert "emotion_text=激动" in argv
-    assert "emotion_vector=[0.9,0,0,0,0,0,0,0.1]" in argv
+    assert not any(item.startswith("emotion_vector=") for item in argv)
     assert "emotion_alpha=0.6" in argv
     assert "use_random_emotion=true" in argv
     assert "duration_scale=1.1" in argv
     meta = json.loads((Path(finished["outputPath"]).parent / "meta.json").read_text(encoding="utf-8"))
     assert meta["emoText"] == "激动"
-    assert meta["emoVector"] == [0.9, 0, 0, 0, 0, 0, 0, 0.1]
+    assert meta["emoVector"] is None
+    assert meta["emoAlpha"] == 0.6
+    assert meta["useRandom"] is True
+    assert meta["durationFactor"] == 1.1
+
+
+def test_runner_clone_rejects_emotion_text_and_vector_together(tmp_path: Path, monkeypatch) -> None:
+    reference = tmp_path / "ref.wav"
+    reference.write_bytes(b"RIFF")
+    _tts_model(
+        tmp_path / "models" / "audio_models",
+        audio.DEFAULT_CLONE_MODEL_DIR,
+        family="index_tts2",
+        request_options=("use_emotion_text", "emotion_text", "emotion_vector"),
+    )
+    runner, _store = _runner(tmp_path, monkeypatch, kind="audio-clone", prebuilt=True)
+    with pytest.raises(JobError) as exc:
+        runner.submit_clone(
+            str(reference),
+            "你好",
+            emo_text="激动",
+            emo_vector=[0.9, 0, 0, 0, 0, 0, 0, 0.1],
+        )
+    assert exc.value.code == "AUDIO_EMO_SOURCE_CONFLICT"
+
+
+def test_build_clone_argv_emotion_vector_wins_over_text(tmp_path: Path) -> None:
+    argv = audio.build_clone_argv(
+        exe=tmp_path / "audiocpp_cli.exe",
+        model_dir=tmp_path / "models" / "IndexTTS2.5-GGUF",
+        reference_path=tmp_path / "ref.wav",
+        text="你好",
+        out_path=tmp_path / "out.wav",
+        language="auto",
+        backend="cuda",
+        family="index_tts2",
+        request_options=("use_emotion_text", "emotion_text", "emotion_vector"),
+        emo_text="激动",
+        emo_vector=[1, 0, 0, 0, 0, 0, 0, 0],
+    )
+    assert "emotion_vector=[1,0,0,0,0,0,0,0]" in argv
+    assert not any(item.startswith(("emotion_text=", "use_emotion_text=")) for item in argv)
 
 
 def test_runner_clone_retry_keeps_emotion_options(tmp_path: Path, monkeypatch) -> None:

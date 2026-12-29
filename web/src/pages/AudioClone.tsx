@@ -24,7 +24,9 @@ import { toast } from "../stores/toasts";
 const MAX_TEXT = 1000;
 const MAX_REFERENCE_TEXT = 1000;
 const MAX_EMO_TEXT = 200;
+const MAX_INSTRUCT_TEXT = 200;
 const MAX_STYLE_PREFIX = 100;
+const MAX_EMO_VECTOR_SUM = 1;
 const DEFAULT_TTS_MODEL = "IndexTTS2.5-GGUF";
 const FALLBACK_LANGUAGES = ["zh", "en", "ja", "es", "ar"];
 
@@ -113,6 +115,8 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
   const [durationFactor, setDurationFactor] = useState<number | null>(1);
   // VoxCPM2 style prefix.
   const [stylePrefix, setStylePrefix] = useState("");
+  // CosyVoice3 natural-language instruction (template_name=instruct).
+  const [instruct, setInstruct] = useState("");
 
   const clones = status?.models.clones ?? [];
   const selectedModel =
@@ -132,6 +136,7 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
   const supportsDurationFactor = selectedModel?.supportsDurationFactor ?? false;
   const supportsInstruct = selectedModel?.supportsInstruct ?? false;
   const supportsStylePrefix = selectedModel?.supportsStylePrefix ?? false;
+  const legacyModel = selectedModel?.legacyModel ?? false;
   const languageCodes = selectedModel?.languages.length ? selectedModel.languages : FALLBACK_LANGUAGES;
   const languages = supportsLanguage
     ? [
@@ -174,10 +179,9 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
     if (emoMode === "vector" && !supportsEmoVector) setEmoMode("script");
   }, [supportsEmoText, supportsEmoVector, emoMode]);
 
-  // Clear family-only cues when switching to a model that does not take them.
-  useEffect(() => {
-    if (!supportsStylePrefix) setStylePrefix("");
-  }, [supportsStylePrefix]);
+  // The style prefix is simply not sent when the selected model does not take
+  // it (see submit); the typed text survives a model switch so coming back to
+  // VoxCPM2 restores it.
 
   const depOk = status?.dependency.state === "ok";
   const asrOk = Boolean(status?.models.asr.installed);
@@ -191,6 +195,8 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
 
   const emoTextChars = Array.from(emoText).length;
   const emoTextOverLimit = emoTextChars > MAX_EMO_TEXT;
+  const instructChars = Array.from(instruct).length;
+  const instructOverLimit = instructChars > MAX_INSTRUCT_TEXT;
   const stylePrefixChars = Array.from(stylePrefix).length;
   const stylePrefixOverLimit = stylePrefixChars > MAX_STYLE_PREFIX;
 
@@ -230,10 +236,15 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
   };
 
   // Emotion payload: modes are mutually exclusive, so only the active source
-  // is emitted.  ``use_emo_text`` is set when a description is provided.
+  // is emitted.  An untouched vector (all zeros) is treated as "not set" and
+  // omitted, and the sum is capped like the backend validation does.
   const emoTextValue = emoMode === "text" ? emoText.trim() : "";
-  const emoVectorValue =
+  const emoVectorRounded =
     emoMode === "vector" ? emoVector.map((value) => Number(value.toFixed(2))) : null;
+  const emoVectorValue =
+    emoVectorRounded && emoVectorRounded.some((value) => value > 0) ? emoVectorRounded : null;
+  const emoVectorSum = emoVectorValue ? emoVectorValue.reduce((sum, value) => sum + value, 0) : 0;
+  const emoVectorOverSum = emoVectorSum > MAX_EMO_VECTOR_SUM;
   const emoAlphaValue =
     supportsEmoAlpha && emoAlpha != null
       ? Math.min(1, Math.max(0, emoAlpha))
@@ -243,7 +254,7 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
       ? Math.min(2, Math.max(0.5, durationFactor))
       : null;
 
-  const emotionOk = !emoTextOverLimit;
+  const emotionOk = !emoTextOverLimit && !emoVectorOverSum && !instructOverLimit;
   const canSubmit =
     depOk &&
     cloneOk &&
@@ -274,7 +285,7 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
         emoAlpha: emoAlphaValue,
         useRandom: supportsRandom && useRandom,
         durationFactor: durationFactorValue,
-        instruct: "",
+        instruct: supportsInstruct ? instruct.trim() : "",
         stylePrefix: supportsStylePrefix ? stylePrefix.trim() : "",
       }),
     onSuccess: (result) => {
@@ -436,6 +447,7 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
                   {selectedModel
                     ? `audio.cpp 家族：${selectedModel.family || "自动识别"}；从 ${status?.models.ttsRoot || "audio_models/tts"} 检测到 ${clones.length} 个可用模型。`
                     : `未检测到可用模型。请把 TTS 模型目录放到 ${status?.models.ttsRoot || "audio_models/tts"}（每个模型一个子目录，内含 GGUF 权重）。`}
+                  {legacyModel && " 该模型未声明请求选项，以下参数按 IndexTTS2 兼容模式假设，可能被模型忽略。"}
                 </span>
               </label>
 
@@ -607,6 +619,10 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
                           />
                         </div>
                       ))}
+                      <span className={`field-hint ${emoVectorOverSum ? "warn-text" : ""}`}>
+                        各维度之和 {emoVectorSum.toFixed(2)} / {MAX_EMO_VECTOR_SUM}；全 0 表示不设置向量。
+                        {emoVectorOverSum ? "，已超出上限" : ""}
+                      </span>
                     </div>
                   )}
 
@@ -672,9 +688,22 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
                 <div className="emotion-block">
                   <div className="field-head">
                     <span className="field-label">
-                      <Sparkles size={14} /> 标签（可选）
+                      <Sparkles size={14} /> 指令与标签（可选）
                     </span>
                   </div>
+                  <label className="field">
+                    <span className="field-label">自然语言指令（instruct）</span>
+                    <Input
+                      value={instruct}
+                      onChange={(event) => setInstruct(event.target.value)}
+                      placeholder="如：用温柔、轻快的女声朗读"
+                    />
+                    <span className={`field-hint ${instructOverLimit ? "warn-text" : ""}`}>
+                      填写后切换到 instruct 模板（template_name=instruct），改写目标文本的语气 / 方言；
+                      留空则仅用参考音色做零样本克隆。{" "}
+                      {instructChars} / {MAX_INSTRUCT_TEXT} 字{instructOverLimit ? "，已超出上限" : ""}
+                    </span>
+                  </label>
                   <div className="instruct-group">
                     <span className="field-label">强调 / 笑声标签（插入目标文本）</span>
                     <div className="instruct-chip-row">

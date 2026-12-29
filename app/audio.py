@@ -61,10 +61,19 @@ MAX_STYLE_PREFIX = 100
 # happy, angry, sad, afraid, disgusted, melancholic, surprised, calm.
 EMO_VECTOR_KEYS = ("happy", "angry", "sad", "afraid", "disgusted", "melancholic", "surprised", "calm")
 EMO_VECTOR_DIM = len(EMO_VECTOR_KEYS)
+# The upstream IndexTTS2 web UI rejects emotion vectors whose weights sum to
+# more than 1.5; the audio.cpp engine does not enforce this.  A margin of 1.0
+# is the natural upper bound (the remaining mass is blended with the
+# reference voice's emotion).
+EMO_VECTOR_MAX_SUM = 1.0
 EMO_ALPHA_MIN = 0.0
 EMO_ALPHA_MAX = 1.0
+# Defaults match the engine: emit the option only when it differs so the
+# command preview stays clean and older checkpoints are not surprised.
+EMO_ALPHA_DEFAULT = 1.0
 DURATION_FACTOR_MIN = 0.5
 DURATION_FACTOR_MAX = 2.0
+DURATION_FACTOR_DEFAULT = 1.0
 ASR_SOURCE_EXTS = AUDIO_EXTS | VIDEO_EXTS
 SRT_LANGUAGES = {
     "zh",
@@ -179,8 +188,21 @@ class AudioModel:
 
     @property
     def supportsStylePrefix(self) -> bool:
-        """Whether the family takes a style cue as a text prefix (VoxCPM2)."""
-        return self.family.casefold() == VOXCPM2_FAMILY
+        """Whether the family takes a style cue as a text prefix (VoxCPM2).
+
+        Gated on the checkpoint spec like the other capabilities: VoxCPM2's
+        style control is purely textual (a parenthesised prefix), but the
+        embedded spec still advertises the options the family accepts.  Only
+        open the panel when the spec advertises at least one VoxCPM2-specific
+        option; an old export with no spec falls back to the family default.
+        """
+        if self.family.casefold() != VOXCPM2_FAMILY:
+            return False
+        if self.request_options is None:
+            return True
+        return self.supports_request_option("reference_text") or self.supports_request_option(
+            "ultimate_clone"
+        )
 
     def as_dict(self) -> dict[str, Any]:
         weights = self.weights
@@ -196,6 +218,11 @@ class AudioModel:
             "tasks": list(self.tasks),
             "languages": list(self.languages),
             "requestOptions": list(self.request_options) if self.request_options is not None else None,
+            # True when the checkpoint carries no embedded option list, so the
+            # capability bits below are IndexTTS2 compatibility assumptions
+            # rather than declared capabilities.  The UI surfaces this so the
+            # user knows the options may be ignored by an old export.
+            "legacyModel": self.request_options is None,
             "supportsLanguage": self.supports_request_option("language"),
             "supportsSeed": self.supports_request_option("seed"),
             # Emotion / speech-rate capability, gated on the checkpoint's embedded
@@ -640,7 +667,7 @@ def validate_style_prefix(text: str) -> str:
 
 
 def validate_emo_alpha(value: float | None) -> float | None:
-    """Clamp-validate ``emo_alpha`` in [0.0, 1.0]; ``None`` omits the option."""
+    """Validate ``emo_alpha`` in [0.0, 1.0]; ``None`` omits the option."""
     if value is None:
         return None
     try:
@@ -657,7 +684,7 @@ def validate_emo_alpha(value: float | None) -> float | None:
 
 
 def validate_duration_factor(value: float | None) -> float | None:
-    """Clamp-validate ``duration_factor`` in [0.5, 2.0]; ``None`` omits it."""
+    """Validate ``duration_factor`` in [0.5, 2.0]; ``None`` omits it."""
     if value is None:
         return None
     try:
@@ -677,6 +704,10 @@ def validate_emo_vector(values: list[Any] | None) -> list[float] | None:
     """Validate an 8-dim emotion vector; ``None`` / empty omits the option.
 
     Order: happy, angry, sad, afraid, disgusted, melancholic, surprised, calm.
+    An all-zero vector is treated as "not set" (it would otherwise replace the
+    reference voice's emotion with an empty blend).  The weight sum is capped
+    at ``EMO_VECTOR_MAX_SUM`` (the engine does not check it; the upstream UI
+    caps at 1.5, we stay at 1.0 so the remaining mass follows the reference).
     """
     if not values:
         return None
@@ -699,7 +730,48 @@ def validate_emo_vector(values: list[Any] | None) -> list[float] | None:
                 f"当前 {number}",
             )
         result.append(number)
+    total = sum(result)
+    if total <= 0.0:
+        # All zeros: nothing to control; behave as if the option was omitted
+        # instead of overriding the reference emotion with an empty blend.
+        return None
+    if total > EMO_VECTOR_MAX_SUM:
+        raise AudioError(
+            f"情感向量各维度之和不能超过 {EMO_VECTOR_MAX_SUM:g}",
+            "AUDIO_EMO_VECTOR_SUM",
+            f"当前 {total:g}",
+        )
     return result
+
+
+def _normalize_emo_alpha(value: Any) -> float | None:
+    """Coerce to float and clamp into the engine's accepted range.
+
+    ``validate_emo_alpha`` rejects out-of-range values at the API boundary;
+    this helper keeps direct callers (old queued specs, imported JSON) safe.
+    """
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number):
+        return None
+    return min(EMO_ALPHA_MAX, max(EMO_ALPHA_MIN, number))
+
+
+def _normalize_duration_factor(value: Any) -> float | None:
+    """Coerce ``duration_scale`` and clamp into the engine's accepted range."""
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number):
+        return None
+    return min(DURATION_FACTOR_MAX, max(DURATION_FACTOR_MIN, number))
 
 
 def normalize_language(value: str, *, allowed: set[str]) -> str:
@@ -804,7 +876,10 @@ def build_clone_argv(
     backend = str(backend or "cpu").strip().lower()
     family_key = family.casefold()
     # VoxCPM2 expresses style/emotion/rate as a natural-language cue prepended
-    # to the synthesis text; there is no separate CLI option for it.
+    # to the synthesis text; there is no separate CLI option for it.  The
+    # engine's tag-aware chunking keeps the leading (style) cue on the first
+    # chunk and uses continuation mode for later chunks, so a single prefix at
+    # the start of the text is the documented form.
     effective_text = text
     if style_prefix and family_key == VOXCPM2_FAMILY:
         stripped_prefix = style_prefix.strip("()（） ")
@@ -850,9 +925,21 @@ def build_clone_argv(
         argv.extend(["--seed", str(int(seed))])
 
     # Text-driven emotion control (IndexTTS2).  The three emotion sources are
-    # mutually exclusive in the UI; whichever is non-empty gates the others.
-    # Every option is still white-listed against the checkpoint's spec, and the
-    # CLI option names match the embedded model_spec (``emotion_*``).
+    # mutually exclusive; an emotion vector takes precedence over a text
+    # description if a caller sends both, and the empty/zero value is treated
+    # as "not set".  Every option is still white-listed against the
+    # checkpoint's spec, and the CLI option names match the embedded
+    # model_spec (``emotion_*``).
+    emo_alpha_value = _normalize_emo_alpha(emo_alpha)
+    duration_factor_value = _normalize_duration_factor(duration_factor)
+    if emo_vector is not None and emo_text:
+        # Keep the two sources exclusive even when called directly (API /
+        # queue import): vector wins, matching the upstream inference API.
+        emo_text = ""
+    if emo_vector is not None and not any(emo_vector):
+        # All-zero vector: treat as not set instead of replacing the
+        # reference voice's emotion with an empty blend.
+        emo_vector = None
     has_emo_text = bool(emo_text)
     has_emo_vector = bool(emo_vector)
     if has_emo_text and clone_option_supported(family, request_options, "use_emotion_text"):
@@ -862,32 +949,43 @@ def build_clone_argv(
     if has_emo_vector and clone_option_supported(family, request_options, "emotion_vector"):
         vector = ",".join(f"{number:g}" for number in emo_vector)
         argv.extend(["--request-option", f"emotion_vector=[{vector}]"])
-    if emo_alpha is not None and clone_option_supported(family, request_options, "emotion_alpha"):
-        argv.extend(["--request-option", f"emotion_alpha={emo_alpha:g}"])
+    if (
+        emo_alpha_value is not None
+        and emo_alpha_value != EMO_ALPHA_DEFAULT
+        and clone_option_supported(family, request_options, "emotion_alpha")
+    ):
+        argv.extend(["--request-option", f"emotion_alpha={emo_alpha_value:g}"])
     if use_random and clone_option_supported(family, request_options, "use_random_emotion"):
         argv.extend(["--request-option", "use_random_emotion=true"])
-    if duration_factor is not None and clone_option_supported(family, request_options, "duration_scale"):
-        argv.extend(["--request-option", f"duration_scale={duration_factor:g}"])
+    if (
+        duration_factor_value is not None
+        and duration_factor_value != DURATION_FACTOR_DEFAULT
+        and clone_option_supported(family, request_options, "duration_scale")
+    ):
+        argv.extend(["--request-option", f"duration_scale={duration_factor_value:g}"])
 
     # CosyVoice3 natural-language instruction.  It switches the request to the
     # instruct template; the instruction text carries the fixed assistant
-    # prefix and the trailing sentinel used by the upstream pipeline.
+    # prefix and the trailing sentinel used by the upstream pipeline.  An
+    # empty instruction after trimming must not emit the sentinel-only form:
+    # the engine would wrap an empty instruction into a valid prompt and
+    # change the synthesis template for nothing.
     if instruct and clone_option_supported(family, request_options, "instruct"):
         instruction = instruct.strip()
         if instruction.endswith(END_OF_PROMPT):
             instruction = instruction[: -len(END_OF_PROMPT)].strip()
-        if instruction and INSTRUCT_PREFIX not in instruction:
-            instruction = f"{INSTRUCT_PREFIX}{instruction}"
         if instruction:
+            if INSTRUCT_PREFIX not in instruction:
+                instruction = f"{INSTRUCT_PREFIX}{instruction}"
             instruction = f"{instruction}{END_OF_PROMPT}"
-        argv.extend(
-            [
-                "--request-option",
-                f"template_name={COSYVOICE3_TEMPLATE_INSTRUCT}",
-                "--request-option",
-                f"instruct={instruction}",
-            ]
-        )
+            argv.extend(
+                [
+                    "--request-option",
+                    f"template_name={COSYVOICE3_TEMPLATE_INSTRUCT}",
+                    "--request-option",
+                    f"instruct={instruction}",
+                ]
+            )
 
     if family.casefold() == VOXCPM2_FAMILY:
         # Keep the session reservation large enough for the reference we are

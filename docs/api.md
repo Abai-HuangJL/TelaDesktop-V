@@ -392,7 +392,7 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 | --- | --- | --- |
 | GET | `/api/audio/status` | audio.cpp 依赖（浅探测，60 秒缓存；不启动 CUDA）、音频模型状态（`models.clones` 列出全部音色克隆模型）、`renderBusy` / `serveRunning` |
 | POST | `/api/audio/asr` | `{ sourcePath, language, outputFormat: "text" \| "srt", title? }` → `{ job }`；音频或视频（视频先由 FFmpeg 抽取 16 kHz 单声道 WAV），SRT 需要 `Qwen3-ForcedAligner-0.6B-GGUF` 且语言不能是 `auto` |
-| POST | `/api/audio/clone` | `{ referencePath, referenceText? ≤ 1000 字, text ≤ 1000 字, language, title?, seed?, model?, emoText?, emoVector?[8], emoAlpha?, useRandom?, durationFactor?, instruct?, stylePrefix? }` → `{ job }`；`referenceText` 是参考音频里说的文字，存在时通过 `--reference-text` 交给模型（F5-TTS / Qwen3 TTS / CosyVoice3 会使用，IndexTTS2 忽略）；`model` 是 `audio_models/tts` 下的模型目录名（省略时用默认模型，优先 `IndexTTS2.5-GGUF`）。情感/风格参数按家族差异化下发：IndexTTS2 走情感参数（`emoText` 情感描述 ≤ 200 字、`emoVector` 八维向量 `[happy, angry, sad, afraid, disgusted, melancholic, surprised, calm]`、`emoAlpha` 情感强度 0.0–1.0、`useRandom` 情绪随机性、`durationFactor` 语速 0.5–2.0，仅在模型 `options.request` 声明对应 option 时下发）；CosyVoice3 走 `instruct` 自然语言指令（≤ 200 字，后端补 `<|endofprompt|>` 结束符，切换 `template_name=instruct`）；VoxCPM2 走 `stylePrefix` 风格前缀（≤ 100 字，作为括号前缀拼到朗读文本开头）；参考音频统一转 WAV 后由所选 TTS 模型合成 |
+| POST | `/api/audio/clone` | `{ referencePath, referenceText? ≤ 1000 字, text ≤ 1000 字, language, title?, seed?, model?, emoText? ≤ 200 字, emoVector?[8], emoAlpha?, useRandom?, durationFactor?, instruct? ≤ 200 字, stylePrefix? ≤ 100 字 }` → `{ job }`；`referenceText` 是参考音频里说的文字，存在时通过 `--reference-text` 交给模型（F5-TTS / Qwen3 TTS / CosyVoice3 会使用，IndexTTS2 忽略）；`model` 是 `audio_models/tts` 下的模型目录名（省略时用默认模型，优先 `IndexTTS2.5-GGUF`）。情感/风格参数按家族差异化下发：IndexTTS2 走情感参数（`emoText` 情感描述、`emoVector` 八维向量 `[happy, angry, sad, afraid, disgusted, melancholic, surprised, calm]` 各维度 0–1 且**各维度之和 ≤ 1.0**、全 0 视为未设置、`emoText` 与 `emoVector` **互斥**（同时非空返回 `AUDIO_EMO_SOURCE_CONFLICT`）、`emoAlpha` 情感强度 0.0–1.0、`useRandom` 情绪随机性、`durationFactor` 语速 0.5–2.0，仅在模型 `options.request` 声明对应 option 时下发，且 `emoAlpha=1.0` / `durationFactor=1.0` 这两个引擎默认值不额外下发）；CosyVoice3 走 `instruct` 自然语言指令（后端补 `<|endofprompt|>` 结束符，切换 `template_name=instruct`；仅非空指令才下发，空指令不会切模板）；VoxCPM2 走 `stylePrefix` 风格前缀（作为括号前缀拼到朗读文本开头）；参考音频统一转 WAV 后由所选 TTS 模型合成 |
 | GET | `/api/audio/jobs/{job_id}/files/{name}` | 读取本任务产物：`source.wav` / `reference.wav` / `transcript.txt` / `transcript.srt` / `output.wav` / `meta.json`；仅允许白名单文件名，未知任务或非音频任务 404 |
 | POST | `/api/audio/jobs/{job_id}/save` | `{ name, path }`：把指定产物复制到用户通过原生保存对话框选择的位置（WebView2 不触发 `<a download>`）；缺扩展名时补上产物扩展名，返回 `{ ok, path, sizeBytes }` |
 
@@ -406,12 +406,14 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 `options.request` 请求参数从 GGUF 文件头的 `audiocpp.model_spec.*` 元数据读取（无法读取
 时交给 audio.cpp 自动识别，语言回退到 IndexTTS 的集合）。只列出任务包含 `clone` 的模型；
 `/api/audio/status` 用 `models.clones` 返回全部可选模型，`models.clone` 保留为默认模型
-（优先 `IndexTTS2.5-GGUF`），每个模型另带 `requestOptions` / `supportsLanguage` /
+（优先 `IndexTTS2.5-GGUF`），每个模型另带 `requestOptions` / `legacyModel`（true 表示权重头里没有
+`options.request`，能力位是按 IndexTTS2 兼容模式推断的） / `supportsLanguage` /
 `supportsSeed` / `requiresReferenceText` / 情感与风格能力位（`supportsEmoText` /
 `supportsEmoVector` / `supportsEmoAlpha` / `supportsRandom` / `supportsDurationFactor` /
 `supportsEmotion` / `supportsInstruct`（CosyVoice3 自然语言指令）/
-`supportsStylePrefix`（VoxCPM2 文本前缀；模型在 `options.request` 中把 `reference_text`
-标为 `required` 时 `requiresReferenceText` 为 true，例如 F5-TTS）。命令行只传模型声明支持的参数：
+`supportsStylePrefix`（VoxCPM2 文本前缀，需模型声明 `reference_text` 或 `ultimate_clone`））。
+模型在 `options.request` 中把 `reference_text` 标为 `required` 时 `requiresReferenceText`
+为 true，例如 F5-TTS。命令行只传模型声明支持的参数：
 `interval_silence_ms`、`--language`、`--seed` 在模型不支持时省略；`--reference-text`
 在任务带有非空 `referenceText` 时传入。IndexTTS2 情感参数经 `--request-option <name>=<value>` 下发，
 CLI 名对齐内嵌 model_spec：`use_emotion_text` / `emotion_text` / `emotion_vector=[v,...]` /

@@ -358,6 +358,8 @@ export interface AudioModelStatus {
   languages: string[];
   /** Request option names advertised by the checkpoint; null for old exports. */
   requestOptions: string[] | null;
+  /** True when the checkpoint declares no options and the capability bits are inferred. */
+  legacyModel?: boolean;
   /** Whether the model accepts `--language` / `--seed`. */
   supportsLanguage: boolean;
   supportsSeed: boolean;
