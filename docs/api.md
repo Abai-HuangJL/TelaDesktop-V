@@ -1035,9 +1035,9 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
 | POST | `/api/director/projects/{id}/script/skip` | 链 2 跳过剧本体检：`scriptCheck = {status:"skipped", at, by}`，`script` 阶段记 `done` |
 | POST | `/api/director/projects/{id}/outline` | 链 1 大纲（LLM，流式）；body 可带 `thinking` 覆盖项目级设置（默认读 `project.llm.thinking`） |
 | POST | `/api/director/projects/{id}/script` | 链 1 剧本 / 链 2 剧本体检（LLM） |
-| POST | `/api/director/projects/{id}/assets/extract` | 三清单 → 资产清单（LLM） |
+| POST | `/api/director/projects/{id}/assets/extract` | 三清单 → 资产清单与出图提示词（LLM，SSE 流式 `stage="assets"`） |
 | POST | `/api/director/projects/{id}/assets/generate` | 后台：逐张 ideogram → upscale；缺权重 `DIRECTOR_IDEOGRAM_UNAVAILABLE` / `DIRECTOR_UPSCALER_MISSING` |
-| POST | `/api/director/projects/{id}/assets/{assetId}/regenerate` | `{ seed?, prompt? }`：单张重出（清状态待生成） |
+| POST | `/api/director/projects/{id}/assets/{assetId}/regenerate` | `{ seed?, prompt? }`：更新该资产并只启动这一张出图（清状态为 pending）；文字档 / 已无空闲槽返回错误 |
 | POST | `/api/director/projects/{id}/shots/split` | 分镜段（LLM）；`space` 为空时 `DIRECTOR_SPACE_REQUIRED` |
 | POST | `/api/director/projects/{id}/shots/{index}/compile` | 单段 H3 提示词（LLM） |
 | PATCH | `/api/director/projects/{id}/shots/{index}` | 改结构字段（标 `prompt.stale`）或 `promptText`（清 `stale` 并写 `charCount`） |
@@ -1076,7 +1076,7 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
   `forest-laoli-h3/scripts/h3_lint.py` 负责，P2 接入（设置里指定脚本路径，`run_capture --json`）。
 - 阶段状态：`idle / ready / running / done / confirmed / failed / stale`；上游改动把下游标 `stale`。
 - SSE：`director.state`，载荷 `{projectId, stage, status, message, jobId, shotIndex, progress}`。
-- SSE：`director.stream`，大纲与剧本阶段（`stage="outline"` / `"script"`）。载荷
+- SSE：`director.stream`，大纲、剧本与资产抽取阶段（`stage="outline"` / `"script"` / `"assets"`）。载荷
   `{projectId, stage, requestId, kind, text?, message?, detail?, meta?, elapsedMs?, thinking?}`：
   `start` / `phase`（阶段进度）/ `reasoning`（模型推理增量）/ `content`（大纲 JSON 增量）/
   `done` / `error`；`start` 携带本次实际思考强度 `thinking`。前端累积显示「思考过程」与「生成结果」；
@@ -1088,7 +1088,7 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
   `enable_thinking=true` + `reasoning_budget_tokens`（1024 / 4096 / 8192，且不超过阶段 token 上限的一半）。
   云端 provider：发送 `reasoning_effort`（`off` → `none`，其余同名），并同时尝试
   `enable_thinking` / `chat_template_kwargs.enable_thinking`（禁用或启用）；端点返回 400/422 时
-  先去掉模板开关、再去掉 `reasoning_effort` 重试。大纲与剧本阶段把以上设置以 SSE 流式展示；
+  先去掉模板开关、再去掉 `reasoning_effort` 重试。大纲、剧本与资产抽取阶段把以上设置以 SSE 流式展示；
   其它阶段同样生效但非流式返回。`POST …/llm/cancel` 可中断当前 LLM 阶段。
 - 终止生成：只要传入取消令牌，本地与云端请求都会强制使用流式响应（即使该阶段不向前端展示流式内容），
   所以资产抽取 / 分镜 / 编译等非流式阶段也能在下一个 token 到达前停止；发起请求前和每次重试前都会
@@ -1096,6 +1096,9 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
 - 剧本结构校验：`script` 阶段必须同时返回非空 `episodes[].scenes[].text` 与
   `segments[]`（每段 4–15 s，且 `episode`/`scene` 指向已存在的场次）；缺失或引用错误会进入最多
   3 次修复，仍不合格时返回 `DIRECTOR_STAGE_FAILED`，不会把只有分镜段、没有场次的残缺结果落盘。
+- 资产结构校验：`textOnly` 为 true 的条目保留 `slot=null`、`status="text-only"`，不要求 `prompt`
+  也不需要 `seed`；其余图槽条目仍要求 role/name/prompt/definition 与角色 seed。资产抽取遇到
+  截断 / 非法 JSON 同样走紧凑重试，三次仍不合格返回 `DIRECTOR_STAGE_FAILED`。
 - 截断 / 非法 JSON 重试：本地请求在已关闭思考且没有推理内容时不再重复同一请求（避免无意义的
   「第二次生成」）；大纲 / 剧本阶段遇到 `finish_reason=length` 或非 JSON 时会丢弃坏答案，
   用紧凑指令重新生成，不再把被截断的长答案拼进下一轮上下文。剧本提示限定每场 1–3 句台词、

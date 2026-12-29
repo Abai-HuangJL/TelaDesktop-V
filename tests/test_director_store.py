@@ -111,6 +111,19 @@ def test_normalize_assets_overflow_to_text_only() -> None:
     assert all(item["slot"] is None and item["textOnly"] for item in normalized["items"][9:])
 
 
+def test_normalize_assets_preserves_explicit_text_only_without_consuming_a_slot() -> None:
+    items = [
+        {"role": "prop", "name": "Letter", "textOnly": True, "definition": "A wet letter"},
+        {"role": "character", "name": "Hero", "seed": 1, "prompt": "p", "definition": "d"},
+    ]
+    normalized = normalize_assets(items)
+    letter, hero = normalized["items"]
+    assert letter["slot"] is None
+    assert letter["textOnly"] is True
+    assert letter["status"] == "text-only"
+    assert hero["slot"] == 1
+
+
 def test_normalize_render_defaults_and_clamps() -> None:
     render = normalize_render({"megapixels": 0.3, "selfLift": {"enabled": False}})
     assert render["megapixels"] == 0.3

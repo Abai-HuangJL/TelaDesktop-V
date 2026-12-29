@@ -190,6 +190,7 @@ def normalize_assets(items: Any, *, aspect: str = "9:16", start_index: int = 0) 
         if role not in ASSET_ROLES:
             raise DirectorError(f"第 {offset} 个资产的角色不合法：{role}", "DIRECTOR_ASSET_ROLE_INVALID")
         defaults = _ROLE_DEFAULTS[role]
+        explicit_text_only = bool(raw.get("textOnly"))
         try:
             megapixels = float(raw.get("megapixels") or defaults["megapixels"])
         except (TypeError, ValueError, OverflowError):
@@ -206,8 +207,8 @@ def normalize_assets(items: Any, *, aspect: str = "9:16", start_index: int = 0) 
             "definition": str(raw.get("definition") or ""),
             "usage": str(raw.get("usage") or ""),
             "anchor": str(raw.get("anchor") or "") if role == "frame" else "",
-            "textOnly": False,
-            "status": str(raw.get("status") or "pending"),
+            "textOnly": explicit_text_only,
+            "status": "text-only" if explicit_text_only else str(raw.get("status") or "pending"),
             "error": "",
             "image": {"raw": "", "path": "", "width": 0, "height": 0, "scale": 2},
         }
@@ -222,7 +223,7 @@ def normalize_assets(items: Any, *, aspect: str = "9:16", start_index: int = 0) 
                     "scale": int(existing_image.get("scale") or 2),
                 }
             )
-        if slot < BUDGET_SLOTS:
+        if not explicit_text_only and slot < BUDGET_SLOTS:
             slot += 1
             entry["slot"] = slot
         else:

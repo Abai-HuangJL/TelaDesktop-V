@@ -168,6 +168,39 @@ def test_start_assets_resets_a_stale_rendering_item(tmp_path: Path) -> None:
     assert calls == ["a1"]
 
 
+def test_start_assets_with_asset_id_generates_only_that_asset(tmp_path: Path, monkeypatch) -> None:
+    _fake_media(monkeypatch)
+    store, service, runner, _jobs = _service(tmp_path)
+    project = _project(store)
+    project["assets"]["items"].append(
+        {
+            "id": "a2",
+            "slot": 2,
+            "role": "prop",
+            "name": "Prop",
+            "seed": None,
+            "aspect": "1:1",
+            "megapixels": 1.0,
+            "prompt": "A prop",
+            "definition": "A prop.",
+            "usage": "",
+            "anchor": "",
+            "textOnly": False,
+            "status": "pending",
+            "error": "",
+            "image": {"raw": "", "path": "", "width": 0, "height": 0, "scale": 2},
+        }
+    )
+    store.save(project)
+    service.start_assets(project["id"], "a2")
+    settled = _wait(store, project["id"], lambda p: p["stages"]["assets"] in {"done", "failed"})
+    assert settled["stages"]["assets"] == "done"
+    items = {item["id"]: item for item in settled["assets"]["items"]}
+    assert items["a1"]["status"] == "pending"
+    assert items["a2"]["status"] == "rendered"
+    assert items["a2"]["image"]["path"].endswith("02_prop.png")
+
+
 def test_assets_generate_runs_ideogram_then_upscale(tmp_path: Path, monkeypatch) -> None:
     _fake_media(monkeypatch)
     store, service, runner, _jobs = _service(tmp_path)

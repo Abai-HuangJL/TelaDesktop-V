@@ -379,8 +379,8 @@ class PromptService:
         self._active_id = request_id
         self._cancel = threading.Event()
         started = time.perf_counter()
-        streaming = stage in {"outline", "script"}
-        stage_noun = "剧本" if stage == "script" else "大纲"
+        streaming = stage in {"outline", "script", "assets"}
+        stage_noun = {"outline": "大纲", "script": "剧本", "assets": "资产"}.get(stage, stage)
         thinking_level = normalize_thinking_level(payload.get("thinking"))
         if streaming:
             self._director_stream(
@@ -559,8 +559,8 @@ class PromptService:
 
         base_messages = director_prompt.build_stage_messages(stage, payload)
         messages = base_messages
-        streaming = stage in {"outline", "script"}
-        stage_noun = "剧本" if stage == "script" else "大纲"
+        streaming = stage in {"outline", "script", "assets"}
+        stage_noun = {"outline": "大纲", "script": "剧本", "assets": "资产"}.get(stage, stage)
         best: tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], ChatResult] | None = None
         defects: list[dict[str, Any]] = []
         attempts = 0
@@ -610,7 +610,7 @@ class PromptService:
                 detail = str(getattr(exc, "detail", "") or "")
                 if (
                     attempt < 2
-                    and stage in {"outline", "script"}
+                    and stage in {"outline", "script", "assets"}
                     and "finish_reason=length" in detail
                 ):
                     messages = [
@@ -642,7 +642,7 @@ class PromptService:
                 best = (data, defects, warnings, result)
             if data is not None and not defects:
                 break
-            if data is None and attempt < 2 and stage in {"outline", "script"}:
+            if data is None and attempt < 2 and stage in {"outline", "script", "assets"}:
                 reason = "length" if result.finish_reason == "length" else ""
                 messages = [
                     *base_messages,
@@ -686,13 +686,13 @@ class PromptService:
                 "; ".join(d["message"] for d in defects),
             )
         data, defects, warnings, result = best
-        if stage == "script" and defects:
-            # A script with only cut points (no episodes/scenes) cannot drive
-            # the downstream asset and shot stages; fail loudly instead of
-            # persisting an incomplete structure.
+        if stage in {"script", "assets"} and defects:
+            # A script with only cut points (no episodes/scenes) or an asset
+            # stage with missing prompts cannot drive the downstream stages;
+            # fail loudly instead of persisting an incomplete structure.
             raise LlmError(
                 "DIRECTOR_STAGE_FAILED",
-                "剧本生成结果不完整",
+                "剧本生成结果不完整" if stage == "script" else "资产抽取结果不完整",
                 "; ".join(str(item.get("message") or item.get("code") or "") for item in defects),
             )
         meta = result.as_meta()

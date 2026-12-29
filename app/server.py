@@ -3636,6 +3636,7 @@ def create_app(ctx: AppContext) -> FastAPI:
     async def director_asset_regenerate(
         project_id: str, asset_id: str, payload: DirectorAssetActionPayload
     ) -> dict[str, Any]:
+        _assert_serve_stopped(ctx, "开始导演资产出图")
         def mutate(project: dict[str, Any]) -> dict[str, Any]:
             for item in (project.get("assets") or {}).get("items") or []:
                 if isinstance(item, dict) and str(item.get("id")) == asset_id:
@@ -3648,8 +3649,9 @@ def create_app(ctx: AppContext) -> FastAPI:
                     break
             return project
 
-        project = await run_in_threadpool(lambda: ctx.director.update(project_id, mutate))
-        return {"project": project, "started": True}
+        await run_in_threadpool(lambda: ctx.director.update(project_id, mutate))
+        started = await run_in_threadpool(lambda: ctx.directorservice.start_assets(project_id, asset_id))
+        return {"project": started, "started": True}
 
     @app.post("/api/director/projects/{project_id}/shots/split")
     async def director_shots_split(project_id: str, payload: DirectorStagePayload | None = None) -> dict[str, Any]:

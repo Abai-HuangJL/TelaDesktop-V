@@ -275,7 +275,7 @@ class DirectorService:
         return project
 
     # -- assets ---------------------------------------------------------
-    def start_assets(self, project_id: str) -> dict[str, Any]:
+    def start_assets(self, project_id: str, asset_id: str = "") -> dict[str, Any]:
         with self._lock:
             if self._thread and self._thread.is_alive():
                 raise DirectorError("已有导演任务在进行", "DIRECTOR_BUSY")
@@ -287,6 +287,16 @@ class DirectorService:
                     item["status"] = "pending"
                     changed = True
             pending = [i for i in items if i.get("slot") and i.get("status") == "pending"]
+            if asset_id:
+                target = next((i for i in items if str(i.get("id") or "") == asset_id), None)
+                if target is None:
+                    raise DirectorError("资产不存在", "DIRECTOR_ASSET_NOT_FOUND")
+                if not target.get("slot") or target.get("textOnly"):
+                    raise DirectorError("文字档资产不能出图", "DIRECTOR_ASSET_NOT_IMAGE")
+                target["status"] = "pending"
+                target["error"] = ""
+                changed = True
+                pending = [target]
             if not pending:
                 raise DirectorError("没有待生成的资产图", "DIRECTOR_ASSETS_NOTHING")
             if changed:
@@ -307,7 +317,7 @@ class DirectorService:
             self._cancel.clear()
             thread = threading.Thread(
                 target=self._run_assets,
-                args=(project_id,),
+                args=(project_id, asset_id),
                 name=f"director-assets-{project_id}",
                 daemon=True,
             )
@@ -315,7 +325,7 @@ class DirectorService:
             thread.start()
             return self.store.load(project_id)
 
-    def _run_assets(self, project_id: str) -> None:
+    def _run_assets(self, project_id: str, only_id: str = "") -> None:
         error = ""
         try:
             while True:
@@ -327,6 +337,8 @@ class DirectorService:
                     [i for i in items if i.get("slot") and i.get("status") == "pending"],
                     key=lambda i: int(i.get("slot") or 0),
                 )
+                if only_id:
+                    pending = [i for i in pending if str(i.get("id") or "") == only_id]
                 if not pending:
                     break
                 asset = pending[0]
@@ -336,10 +348,21 @@ class DirectorService:
                 if status == "failed":
                     error = detail
             project = self.store.load(project_id)
-            failed = any(
-                isinstance(item, dict) and str(item.get("status") or "") == "failed"
-                for item in (project.get("assets") or {}).get("items") or []
-            )
+            if only_id:
+                target = next(
+                    (
+                        item
+                        for item in (project.get("assets") or {}).get("items") or []
+                        if isinstance(item, dict) and str(item.get("id") or "") == only_id
+                    ),
+                    None,
+                )
+                failed = bool(target and str(target.get("status") or "") == "failed")
+            else:
+                failed = any(
+                    isinstance(item, dict) and str(item.get("status") or "") == "failed"
+                    for item in (project.get("assets") or {}).get("items") or []
+                )
             if self._cancel.is_set():
                 # Cancelled assets stay usable: completed images are kept and the
                 # stage returns to done so the user can resume generation.

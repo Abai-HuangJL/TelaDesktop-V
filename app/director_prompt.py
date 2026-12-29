@@ -92,7 +92,9 @@ def _system(stage: str, payload: dict[str, Any]) -> str:
         ),
         "assets": (
             "You are the asset supervisor. Extract three lists (characters, scenes, "
-            "props) plus optional frame anchors, then emit the asset JSON."
+            "props) plus optional frame anchors, then emit the asset JSON. Keep the result "
+            "compact: at most 12 items total, no duplicate names, no repeated blocks or "
+            "looped text; each prompt/definition should be a single concise description."
         ),
         "shots": (
             "You are the shot planner. Cut the script into 4-15 second generation "
@@ -174,7 +176,8 @@ def _user_for_stage(stage: str, payload: dict[str, Any]) -> str:
             "role in character/scene/prop/frame; at most 9 image slots by priority: frame anchors 1-2, "
             "lead character 3-view, core scene, other characters, props as one board. Overflow entries "
             "must use slot null and textOnly true (no prompt needed). character requires seed; "
-            "definition is English visible traits only."
+            "definition is English visible traits only. At most 12 items total, no duplicate "
+            "names, and never repeat a prompt block or sentence; keep each prompt concise."
         )
     elif stage == "shots":
         lines.append("script: " + json.dumps(project.get("script"), ensure_ascii=False)[:20000])
@@ -397,11 +400,12 @@ def _normalize_assets_stage(raw: Any, project: dict[str, Any]) -> tuple[dict[str
         if not isinstance(item, dict):
             defects.append({"code": "DIRECTOR_ASSET_INVALID", "message": f"第 {position} 个资产不是对象", "field": "items"})
             continue
-        if str(item.get("role") or "") == "character" and item.get("seed") in (None, ""):
+        text_only = bool(item.get("textOnly"))
+        if str(item.get("role") or "") == "character" and not text_only and item.get("seed") in (None, ""):
             defects.append({"code": "DIRECTOR_ASSET_SEED_REQUIRED", "message": f"角色资产缺少 seed：{item.get('name')}", "field": "seed"})
         if not str(item.get("name") or "").strip():
             defects.append({"code": "DIRECTOR_ASSET_NAME_EMPTY", "message": f"第 {position} 个资产缺少名称", "field": "name"})
-        if not str(item.get("prompt") or "").strip():
+        if not bool(item.get("textOnly")) and not str(item.get("prompt") or "").strip():
             defects.append({"code": "DIRECTOR_ASSET_PROMPT_EMPTY", "message": f"资产缺少出图提示词：{item.get('name')}", "field": "prompt"})
         if not str(item.get("definition") or "").strip():
             defects.append({"code": "DIRECTOR_ASSET_DEFINITION_EMPTY", "message": f"资产缺少 H3 定义：{item.get('name')}", "field": "definition"})
@@ -544,7 +548,7 @@ def compact_retry_instruction(stage: str, *, reason: str = "") -> str:
     limit then kept looping with an even longer prompt, so discard that answer
     and ask for a shorter complete one instead.
     """
-    noun = "剧本" if stage == "script" else "大纲"
+    noun = {"outline": "大纲", "script": "剧本", "assets": "资产", "shots": "分镜"}.get(stage, "阶段")
     if reason == "length":
         return (
             f"上一次{noun}输出达到长度上限并被截断。请忽略上一次内容，重新输出一份完整但更短、"

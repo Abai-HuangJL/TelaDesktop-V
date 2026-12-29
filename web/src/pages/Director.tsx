@@ -13,6 +13,7 @@ import {
   Field,
   Input,
   InlineAlert,
+  Modal,
   Select,
   Spinner,
   Switch,
@@ -140,6 +141,7 @@ export function DirectorPage({
     },
   });
 
+  const [anchorOpen, setAnchorOpen] = useState(false);
   const [anchorName, setAnchorName] = useState("");
   const [anchorPrompt, setAnchorPrompt] = useState("");
   const [edit, setEdit] = useState<Record<string, { seed: string; prompt: string }>>({});
@@ -239,6 +241,16 @@ export function DirectorPage({
       },
     });
   };
+  const generateAssets = () => {
+    useDirectorStream.getState().begin(projectId, "assets", thinkingLevel);
+    act.mutate(() => api.directorStage(projectId, "assets/extract", { thinking: thinkingLevel }), {
+      onSuccess: () => useDirectorStream.getState().finish(),
+      onError: (error) => {
+        if (isCancelled(error)) useDirectorStream.getState().reset();
+        else useDirectorStream.getState().finish(errorText(error));
+      },
+    });
+  };
   const streamShowsReasoning = (stream.thinkingLevel || thinkingLevel) !== "off";
   let modelService: {
     kind: "local" | "cloud" | "off";
@@ -277,14 +289,34 @@ export function DirectorPage({
     }
   }
 
-  const streamNoun = stage === "script" ? "剧本" : "大纲";
+  const streamNoun = stage === "assets" ? "资产" : stage === "script" ? "剧本" : "大纲";
+  const pendingAssetCount = project.assets.items.filter(
+    (item) => Boolean(item.slot) && !item.textOnly && item.status === "pending",
+  ).length;
   const scriptCheckStreaming = stage === "script" && project.entry === "script";
-  const streamRunningLabel = scriptCheckStreaming ? "正在体检剧本" : `正在生成${streamNoun}`;
-  const streamDoneLabel = scriptCheckStreaming ? "剧本体检完成" : `${streamNoun}已生成`;
-  const streamFailedLabel = scriptCheckStreaming ? "剧本体检失败" : `${streamNoun}生成失败`;
-  const streamIdleLabel = scriptCheckStreaming ? "剧本体检" : streamNoun;
-  const streamRetryLabel = scriptCheckStreaming ? "剧本体检" : `生成${streamNoun}`;
-  const streamWaitingLabel = scriptCheckStreaming ? "等待模型输出体检 JSON…" : `等待模型输出${streamNoun} JSON…`;
+  const assetStreaming = stage === "assets";
+  const streamRunningLabel = scriptCheckStreaming
+    ? "正在体检剧本"
+    : assetStreaming
+      ? "正在抽取资产"
+      : `正在生成${streamNoun}`;
+  const streamDoneLabel = scriptCheckStreaming
+    ? "剧本体检完成"
+    : assetStreaming
+      ? "资产已抽取"
+      : `${streamNoun}已生成`;
+  const streamFailedLabel = scriptCheckStreaming
+    ? "剧本体检失败"
+    : assetStreaming
+      ? "资产抽取失败"
+      : `${streamNoun}生成失败`;
+  const streamIdleLabel = scriptCheckStreaming ? "剧本体检" : assetStreaming ? "资产抽取" : streamNoun;
+  const streamRetryLabel = scriptCheckStreaming ? "剧本体检" : assetStreaming ? "抽取资产" : `生成${streamNoun}`;
+  const streamWaitingLabel = scriptCheckStreaming
+    ? "等待模型输出体检 JSON…"
+    : assetStreaming
+      ? "等待模型输出资产 JSON…"
+      : `等待模型输出${streamNoun} JSON…`;
   const streamPanel =
     streamHere && stream.status !== "idle" ? (
       <section
@@ -661,9 +693,14 @@ export function DirectorPage({
         <Card>
           <CardBody>
             <h2>资产（9 图预算）</h2>
+            {streamPanel}
             <p className="muted small">
               已用 {project.assets.items.filter((item) => item.slot).length} / {project.assets.budget} 个图槽。
               资产图 = Ideogram 纯文生图 → RelayVSR ×2。
+            </p>
+            <p className="muted small">
+              第一步「抽取资产」只生成资产清单与出图提示词；第二步用行内「生成」单图出图，或点「生成全部图」。
+              当前待生成 {pendingAssetCount} 张。
             </p>
             {options && (!options.ideogram.ready || !options.upscale.ready) && (
               <InlineAlert tone="danger" title="出图依赖缺失">
@@ -719,6 +756,7 @@ export function DirectorPage({
                       <td>
                         <Button
                           size="sm"
+                          disabled={!item.slot || item.textOnly}
                           onClick={() =>
                             call(() =>
                               api.directorAssetRegenerate(projectId, item.id, {
@@ -728,7 +766,7 @@ export function DirectorPage({
                             )
                           }
                         >
-                          重出
+                          {item.image.path ? "重出" : "生成"}
                         </Button>
                       </td>
                     </tr>
@@ -741,17 +779,18 @@ export function DirectorPage({
                 variant="primary"
                 loading={act.isPending}
                 disabled={!canStage("assets")}
-                onClick={() => call(() => api.directorStage(projectId, "assets/extract", { thinking: thinkingLevel }))}
+                onClick={generateAssets}
               >
                 抽取资产
               </Button>
               <Button
                 loading={act.isPending}
-                disabled={!canStage("assets") || project.assets.items.length === 0}
+                disabled={!canStage("assets") || pendingAssetCount === 0}
                 onClick={() => call(() => api.directorAssetsGenerate(projectId))}
               >
                 生成全部图
               </Button>
+              <Button onClick={() => setAnchorOpen(true)}>新增帧锚图</Button>
               <Button onClick={() => confirm("assets")} disabled={!canStage("assets")}>
                 确认并继续
               </Button>
@@ -759,43 +798,63 @@ export function DirectorPage({
                 打回重开
               </Button>
             </div>
-            <h3>新增帧锚图</h3>
-            <div className="row gap-2">
-              <Field label="名称">
-                <Input value={anchorName} onChange={(event) => setAnchorName(event.target.value)} />
-              </Field>
-              <Field label="出图提示词">
-                <Input value={anchorPrompt} onChange={(event) => setAnchorPrompt(event.target.value)} />
-              </Field>
-              <Button
-                disabled={!anchorName.trim() || !anchorPrompt.trim()}
-                onClick={() => {
-                  const next = {
-                    items: [
-                      ...project.assets.items,
-                      {
-                        role: "frame",
-                        name: anchorName,
-                        anchor: "first",
-                        prompt: anchorPrompt,
-                        definition: anchorPrompt,
-                        seed: null,
-                      },
-                    ],
-                    budget: project.assets.budget,
-                    warnings: [],
-                  };
-                  setAnchorName("");
-                  setAnchorPrompt("");
-                  saveG0({ assets: next });
-                }}
-              >
-                添加帧锚
-              </Button>
-            </div>
           </CardBody>
         </Card>
       )}
+
+      <Modal
+        open={anchorOpen}
+        onOpenChange={setAnchorOpen}
+        title="新增帧锚图"
+        description="帧锚图用于锁定首帧或构图；会占用一个 9 图预算槽。"
+        size="md"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setAnchorOpen(false)}>
+              取消
+            </Button>
+            <Button
+              disabled={!anchorName.trim() || !anchorPrompt.trim()}
+              onClick={() => {
+                const next = {
+                  items: [
+                    ...project.assets.items,
+                    {
+                      role: "frame",
+                      name: anchorName,
+                      anchor: "first",
+                      prompt: anchorPrompt,
+                      definition: anchorPrompt,
+                      seed: null,
+                    },
+                  ],
+                  budget: project.assets.budget,
+                  warnings: [],
+                };
+                setAnchorName("");
+                setAnchorPrompt("");
+                setAnchorOpen(false);
+                saveG0({ assets: next });
+              }}
+            >
+              添加帧锚
+            </Button>
+          </>
+        }
+      >
+        <Field label="名称">
+          <Input value={anchorName} onChange={(event) => setAnchorName(event.target.value)} />
+        </Field>
+        <Field label="出图提示词" hint="可多行填写主体、构图、光线、风格与禁止项。">
+          <textarea
+            className="input textarea"
+            rows={6}
+            value={anchorPrompt}
+            onChange={(event) => setAnchorPrompt(event.target.value)}
+            placeholder="例如：稻田水边，小孩蹲着，手指伸进泥水，水面浮起铜扣和半湿信件…"
+          />
+        </Field>
+      </Modal>
 
       {stage === "shots" && (
         <Card>

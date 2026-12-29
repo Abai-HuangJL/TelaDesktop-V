@@ -245,6 +245,43 @@ def test_script_retries_compact_after_truncated_json(tmp_path: Path) -> None:
     assert events[-1]["kind"] == "done"
 
 
+def test_assets_stage_streams_and_accepts_explicit_text_only(tmp_path: Path) -> None:
+    settings = SettingsStore(tmp_path / "config" / "settings.json")
+    settings.update(
+        {
+            "promptAssistant": {
+                "provider": "cloud",
+                "cloud": {"baseUrl": "https://example/v1", "model": "m", "maxTokens": 4096, "timeoutS": 180},
+            }
+        }
+    )
+    bus = EventBus()
+    content = json.dumps(
+        {
+            "items": [
+                {"role": "prop", "name": "Letter", "textOnly": True, "definition": "A wet letter."}
+            ]
+        }
+    )
+    cloud = StreamingCloud(content, reasoning="thinking")
+    service = PromptService(settings, _Secrets(), bus, cloud=cloud, local=None, cache_dir=tmp_path / "cache")
+    result = service.generate_director_stage(
+        {
+            "stage": "assets",
+            "thinking": "high",
+            "project": {"id": "dr-5", "title": "House", "entry": "idea", "g0": {"aspect": "9:16"}},
+        }
+    )
+    assert result["data"]["items"][0]["textOnly"] is True
+    events = [event.data for event in bus.history() if event.type == "director.stream"]
+    assert events[0]["stage"] == "assets"
+    assert events[0]["kind"] == "start"
+    assert any(event["kind"] == "reasoning" for event in events)
+    assert any(event["kind"] == "content" for event in events)
+    assert events[-1]["kind"] == "done"
+    assert cloud.calls[0]["reasoning_effort"] == "high"
+
+
 class _Secrets:
     def llm_api_key(self) -> str:
         return "sk-test"
