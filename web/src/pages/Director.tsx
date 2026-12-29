@@ -1180,7 +1180,26 @@ export function DirectorPage({
                 </Button>
               </div>
             </div>
-            {project.final.path && <p className="mono small">成片：{project.final.path}</p>}
+            {project.final.path && (
+              <div className="render-preview">
+                <div className="render-preview-head">
+                  <h3>渲染结果</h3>
+                  <span className="muted small">成片预览</span>
+                </div>
+                <video
+                  key={`${project.final.path}-${project.updatedAt || ""}`}
+                  controls
+                  controlsList="nodownload"
+                  disablePictureInPicture
+                  onContextMenu={(event) => event.preventDefault()}
+                  preload="metadata"
+                  src={api.mediaUrl(project.final.path)}
+                />
+                <p className="muted mono small" title={project.final.path}>
+                  成片：{project.final.path}
+                </p>
+              </div>
+            )}
             {project.feed.dir && <p className="mono small">投喂包：{project.feed.dir}</p>}
           </CardBody>
         </Card>

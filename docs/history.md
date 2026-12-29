@@ -141,7 +141,7 @@
 > 发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希；`dist\` 仅留安装包（免安装目录已按脚本移除）。
 > `build.ps1` / `installer\installer.nsi` 的 UTF-8 BOM 复核仍在（`EF BB BF`）。**未发布** GitHub Release。
 >
-> **构建记录（2026-12-29，`0.21.0`，渲染模型组合与基础模型切换后重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0` 完整流水线通过（前端、PyInstaller 47.7 MB、冒烟、NSIS）；冒烟健康检查通过（引擎未激活 / installable，RTX 5090 / 驱动 621.47）。产物：`dist\TelaDesktop-Setup-0.21.0.exe` **24,442,281 B**，SHA256 `5D0AD6D5653FF141C8F4B736FD2223167F3A7D74CEED605B36C10CC6D00D5838`，FileVersion/ProductVersion `0.21.0`；发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希。
+> **构建记录（2026-12-29，`0.21.0`，渲染表单布局与成片预览后重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0` 完整流水线通过（前端、PyInstaller 47.7 MB、冒烟、NSIS）；冒烟健康检查通过（引擎未激活 / installable，RTX 5090 / 驱动 621.47）。产物：`dist\TelaDesktop-Setup-0.21.0.exe` **24,431,073 B**，SHA256 `1D23BF908B78C11E98863BEB2D1DFBEE35296ACB79194E43AC77B24AC3348E3F`，FileVersion/ProductVersion `0.21.0`；发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希。
 >
 > **UI/UX 优化与大纲流式（2026-12-28，同版本）**：按 `ui-ux-pro-max` 做了一轮导演台视觉 / 交互重构：
 > 创建页入口改为 100% 等宽分段选项卡（`role=tablist`）；「一句话创意」升级为多行 `textarea`；
@@ -260,6 +260,9 @@
 > 展示默认参数、依赖模型与目录结构。渲染设置新增「基础模型」下拉，复用
 > `/api/minimal/profile?mode=ref2va-multi&checkpoint=…` 获取可选 checkpoint，切换后通过
 > `directorRenderSettings` 写入 `render.checkpoint`；其余渲染参数保持现有固定组合。
+> ⑮ 渲染阶段布局与结果预览：基础模型、分辨率等表单项改为撑满整行，渲染按钮组另起一行左对齐；
+> 成片存在时在渲染卡片内嵌 `<video>` 预览（沿用 `api.mediaUrl`，支持播放控件，按 `updatedAt` 刷新），
+> 同时保留下方成片路径与投喂包目录。
 
 ## 0.20.0 图像 / 视频超分（2026-12-27）
 

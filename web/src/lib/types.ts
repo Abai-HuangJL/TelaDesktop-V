@@ -2017,6 +2017,7 @@ export interface DirectorProject {
   final: { status: string; path: string; concatPath: string; error?: string };
   feed: { status: string; dir: string; files: { name: string }[] };
   stages: Record<string, DirectorStageStatus>;
+  updatedAt?: string;
 }
 
 export interface DirectorProjectSummary {

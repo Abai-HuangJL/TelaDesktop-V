@@ -9987,10 +9987,9 @@ html[data-reduce-motion="true"] *::after {
 
 .render-settings-row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
 }
 
 .render-settings-main {
@@ -9999,31 +9998,65 @@ html[data-reduce-motion="true"] *::after {
   gap: 12px;
   flex-wrap: wrap;
   min-width: 0;
+  width: 100%;
 }
 
 .render-settings-actions {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 8px;
   flex-wrap: wrap;
-  margin-left: auto;
+  width: 100%;
 }
 
 .render-inline-field {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 8px;
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.render-model-field {
+  flex: 2 1 360px;
+}
+
+.render-inline-field .field-label {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .render-inline-field .select {
-  width: auto;
-  min-width: 92px;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
 }
 
 .render-model-field .select {
-  min-width: 220px;
-  max-width: 300px;
+  min-width: 0;
+  max-width: none;
+}
+
+.render-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.render-preview-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.render-preview video {
+  width: 100%;
+  max-height: 420px;
+  background: #000;
+  border-radius: 8px;
 }
 
 .director-table {
