@@ -192,6 +192,15 @@ export function DirectorPage({
     },
   });
   const call = useCallback((fn: () => Promise<unknown>) => act.mutate(fn), [act]);
+  const exportFeed = useMutation({
+    mutationFn: () => api.directorExportFeed(projectId),
+    onSuccess: (data) => {
+      toast.success("投喂包已导出", `${data.files.length} 个文件 · ${data.dir}`);
+      void queryClient.invalidateQueries({ queryKey: ["director-project", projectId] });
+      void api.reveal(data.dir).catch(() => undefined);
+    },
+    onError: (error) => toast.error("导出失败", errorText(error)),
+  });
   const cancelLlm = useMutation({
     mutationFn: () => api.directorCancelLlm(projectId),
     onSuccess: (data) => {
@@ -1250,7 +1259,11 @@ export function DirectorPage({
                 <Button variant="ghost" onClick={() => call(() => api.directorResetRender(projectId))}>
                   重置渲染
                 </Button>
-                <Button icon={<FileDown size={14} />} onClick={() => call(() => api.directorExportFeed(projectId))}>
+                <Button
+                  icon={<FileDown size={14} />}
+                  loading={exportFeed.isPending}
+                  onClick={() => exportFeed.mutate()}
+                >
                   导出投喂包
                 </Button>
               </div>
