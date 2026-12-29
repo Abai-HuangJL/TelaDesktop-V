@@ -42,6 +42,12 @@
   --success-dim: rgba(63, 185, 80, 0.13);
   --success-border: rgba(63, 185, 80, 0.34);
 
+  --trim-bg: #3a414d;
+  --trim-wave-active: #5ce092;
+  --trim-wave-idle: #4f9e66;
+  --trim-selection: rgba(92, 224, 146, 0.07);
+  --trim-handle: #93ecb6;
+
   --warn: #d9a441;
   --warn-deep: #a77a23;
   --warn-dim: rgba(217, 164, 65, 0.13);
@@ -203,6 +209,12 @@ html[data-theme="light"] {
   --success-deep: #0f5a2c;
   --success-dim: rgba(24, 113, 58, 0.1);
   --success-border: rgba(24, 113, 58, 0.3);
+
+  --trim-bg: #ebe8e1;
+  --trim-wave-active: #1f9d57;
+  --trim-wave-idle: #2f8a52;
+  --trim-selection: rgba(31, 157, 87, 0.1);
+  --trim-handle: #57c787;
 
   --warn: #8a5a00;
   --warn-deep: #6f4700;
@@ -7064,6 +7076,102 @@ html[data-reduce-motion="true"] *::after {
 .media-preview-audio {
   width: min(320px, 100%);
   max-width: 100%;
+}
+
+.media-file-video {
+  width: 100%;
+  max-height: 320px;
+  object-fit: contain;
+  display: block;
+  margin-top: 10px;
+}
+
+.media-file-audio {
+  width: 100%;
+  margin-top: 10px;
+}
+
+.trim-waveform {
+  width: 100%;
+  height: 132px;
+  display: block;
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  background: var(--trim-bg);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.trim-video-preview {
+  width: 100%;
+  max-height: 320px;
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  background: #000;
+  margin-bottom: 12px;
+}
+
+.trim-timeline {
+  position: relative;
+  width: 100%;
+  height: 48px;
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  background: var(--trim-bg);
+  cursor: crosshair;
+  touch-action: none;
+  overflow: hidden;
+}
+
+.trim-timeline-selection {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--trim-selection);
+}
+
+.trim-timeline-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--trim-handle);
+  transform: translateX(-50%);
+  cursor: ew-resize;
+}
+
+.trim-action-row {
+  margin-top: 10px;
+  display: flex;
+}
+
+.trim-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.trim-hint {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.trim-range-label {
+  color: var(--text-muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.trim-status {
+  padding: 24px 12px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.trim-error {
+  color: var(--danger, #e06c6c);
 }
 
 .library-detail-name {

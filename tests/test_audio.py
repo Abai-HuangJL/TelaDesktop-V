@@ -208,6 +208,93 @@ def test_source_validation_rejects_unknown_extension(tmp_path: Path) -> None:
     assert exc.value.code == "AUDIO_SOURCE_UNSUPPORTED"
 
 
+def test_trim_rejects_invalid_interval(tmp_path: Path) -> None:
+    source = tmp_path / "clip.wav"
+    source.write_bytes(b"RIFF")
+    destination = tmp_path / "out.wav"
+
+    with pytest.raises(audio.AudioError) as bad_start:
+        audio.trim_audio("ffmpeg", source, destination, -1.0, 2.0)
+    assert bad_start.value.code == "AUDIO_TRIM_RANGE"
+
+    with pytest.raises(audio.AudioError) as tiny:
+        audio.trim_audio("ffmpeg", source, destination, 1.0, 1.02)
+    assert tiny.value.code == "AUDIO_TRIM_RANGE"
+
+
+def test_trim_builds_ffmpeg_slice_and_writes_wav(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = tmp_path / "clip.wav"
+    source.write_bytes(b"RIFF")
+    destination = tmp_path / "out.wav"
+    captured: dict[str, Any] = {}
+
+    def fake_run_capture(argv: list[str], timeout: float = 600.0) -> tuple[int, str]:
+        captured["argv"] = argv
+        destination.write_bytes(b"PCM")
+        return 0, ""
+
+    monkeypatch.setattr(audio, "run_capture", fake_run_capture)
+
+    result = audio.trim_audio("ffmpeg", source, destination, 0.4, 2.8)
+    assert result == destination
+    assert destination.stat().st_size == 3
+    argv = captured["argv"]
+    assert argv[argv.index("-ss") + 1] == "0.400"
+    assert argv[argv.index("-to") + 1] == "2.800"
+    assert "-ac" in argv and argv[argv.index("-ac") + 1] == "1"
+    assert "-ar" in argv and argv[argv.index("-ar") + 1] == "16000"
+    assert "pcm_s16le" in argv
+
+
+def test_trim_video_builds_h264_mp4_and_writes_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = tmp_path / "clip.mp4"
+    source.write_bytes(b"\x00\x00\x00 ftypmp42")
+    destination = tmp_path / "out.mp4"
+    captured: dict[str, Any] = {}
+
+    def fake_run_capture(argv: list[str], timeout: float = 600.0) -> tuple[int, str]:
+        captured["argv"] = argv
+        destination.write_bytes(b"MP4")
+        return 0, ""
+
+    monkeypatch.setattr(audio, "run_capture", fake_run_capture)
+
+    result = audio.trim_video("ffmpeg", source, destination, 0.2, 3.1)
+    assert result == destination
+    argv = captured["argv"]
+    assert argv[argv.index("-ss") + 1] == "0.200"
+    assert argv[argv.index("-to") + 1] == "3.100"
+    assert "libx264" in argv
+    assert "yuv420p" in argv
+    assert "aac" in argv
+    assert "+faststart" in argv
+
+
+def test_trim_video_rejects_invalid_interval(tmp_path: Path) -> None:
+    source = tmp_path / "clip.mp4"
+    source.write_bytes(b"ftyp")
+    destination = tmp_path / "out.mp4"
+
+    with pytest.raises(audio.AudioError) as exc:
+        audio.trim_video("ffmpeg", source, destination, 1.0, 1.02)
+    assert exc.value.code == "AUDIO_TRIM_RANGE"
+
+
+def test_trim_reports_ffmpeg_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = tmp_path / "clip.wav"
+    source.write_bytes(b"RIFF")
+    destination = tmp_path / "out.wav"
+
+    def fake_run_capture(_argv: list[str], timeout: float = 600.0) -> tuple[int, str]:
+        return 1, "boom"
+
+    monkeypatch.setattr(audio, "run_capture", fake_run_capture)
+
+    with pytest.raises(audio.AudioError) as exc:
+        audio.trim_audio("ffmpeg", source, destination, 0.0, 1.0)
+    assert exc.value.code == "AUDIO_TRIM_FAILED"
+
+
 def test_asr_argv_uses_aligner_and_fixed_chunks_for_srt(tmp_path: Path) -> None:
     argv = audio.build_asr_argv(
         exe=tmp_path / "audiocpp_cli.exe",

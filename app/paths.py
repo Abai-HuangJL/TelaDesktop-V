@@ -172,6 +172,15 @@ def audio_work_dir() -> Path:
     return data_root() / "audio" / "work"
 
 
+def audio_trim_dir() -> Path:
+    """Trimmed audio clips produced by the waveform cutter.
+
+    Kept under the data root so the media preview guard can serve them back to
+    the page; clips are small scratch assets the user may later regenerate.
+    """
+    return data_root() / "audio" / "trim"
+
+
 def tools_downloads_dir() -> Path:
     return downloads_dir() / "tools"
 
@@ -293,6 +302,7 @@ def ensure_runtime_dirs() -> None:
         ffmpeg_tools_dir(),
         audio_tools_dir(),
         audio_work_dir(),
+        audio_trim_dir(),
         tools_downloads_dir(),
         mv_dir(),
     ):

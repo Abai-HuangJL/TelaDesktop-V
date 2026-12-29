@@ -428,6 +428,19 @@ export interface AudioCloneRequest {
   stylePrefix?: string;
 }
 
+export interface AudioTrimRequest {
+  sourcePath: string;
+  startSec: number;
+  endSec: number;
+}
+
+export interface AudioTrimResult {
+  path: string;
+  name: string;
+  durationS: number | null;
+  sizeBytes: number;
+}
+
 
 export interface SettingsPublic {
   settings: SettingsFile;

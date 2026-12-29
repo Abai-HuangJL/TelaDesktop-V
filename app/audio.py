@@ -946,6 +946,122 @@ def extract_audio(ffmpeg: str | Path, source: Path, destination: Path, *, timeou
         )
 
 
+def trim_audio(
+    ffmpeg: str | Path,
+    source: Path,
+    destination: Path,
+    start: float,
+    end: float,
+    *,
+    ffprobe: str | None = None,
+    timeout: float = 600.0,
+) -> Path:
+    """Cut the ``[start, end)`` slice out of an audio/video source to 16 kHz mono WAV.
+
+    The slice is clamped to the real media duration when ffprobe reports it;
+    an invalid interval raises :class:`AudioError` before ffmpeg is invoked.
+    """
+    duration = source_duration(ffprobe, source)
+    if duration is not None:
+        end = min(end, duration)
+    if not math.isfinite(start) or not math.isfinite(end) or start < 0:
+        raise AudioError("裁剪区间不合法", "AUDIO_TRIM_RANGE", f"start={start}, end={end}")
+    if end - start < 0.05:
+        raise AudioError("裁剪片段太短", "AUDIO_TRIM_RANGE", "选区至少需要约 0.05 秒")
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    code, output = run_capture(
+        [
+            str(ffmpeg),
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            f"{start:.3f}",
+            "-to",
+            f"{end:.3f}",
+            "-i",
+            str(source),
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-c:a",
+            "pcm_s16le",
+            str(destination),
+        ],
+        timeout=timeout,
+    )
+    if code != 0 or not destination.is_file() or destination.stat().st_size == 0:
+        raise AudioError(
+            "裁剪音频失败",
+            "AUDIO_TRIM_FAILED",
+            (output or "").strip()[-600:] or f"ffmpeg 返回 {code}",
+        )
+    return destination
+
+
+def trim_video(
+    ffmpeg: str | Path,
+    source: Path,
+    destination: Path,
+    start: float,
+    end: float,
+    *,
+    ffprobe: str | None = None,
+    timeout: float = 600.0,
+) -> Path:
+    """Cut the ``[start, end)`` slice out of a video source to an MP4 clip.
+
+    Re-encodes to H.264 + AAC so the cut is frame-accurate across container
+    and codec combinations. The interval is clamped to the real duration when
+    ffprobe reports it; an invalid interval raises :class:`AudioError`.
+    """
+    duration = source_duration(ffprobe, source)
+    if duration is not None:
+        end = min(end, duration)
+    if not math.isfinite(start) or not math.isfinite(end) or start < 0:
+        raise AudioError("裁剪区间不合法", "AUDIO_TRIM_RANGE", f"start={start}, end={end}")
+    if end - start < 0.05:
+        raise AudioError("裁剪片段太短", "AUDIO_TRIM_RANGE", "选区至少需要约 0.05 秒")
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    code, output = run_capture(
+        [
+            str(ffmpeg),
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            f"{start:.3f}",
+            "-to",
+            f"{end:.3f}",
+            "-i",
+            str(source),
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart",
+            str(destination),
+        ],
+        timeout=timeout,
+    )
+    if code != 0 or not destination.is_file() or destination.stat().st_size == 0:
+        raise AudioError(
+            "裁剪视频失败",
+            "AUDIO_TRIM_FAILED",
+            (output or "").strip()[-600:] or f"ffmpeg 返回 {code}",
+        )
+    return destination
+
+
 def source_has_audio(ffprobe: str | None, source: Path) -> bool:
     if not ffprobe:
         return True
