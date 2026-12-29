@@ -289,6 +289,9 @@ def test_render_shot_uses_generated_audio_and_slot_refs(tmp_path: Path, monkeypa
     assert settled["shots"][0]["keepFrames"] == render_frames(8.0)
     assert settled["shots"][0]["status"] == "succeeded"
     assert settled["final"]["status"] == "done"
+    final_path = Path(settled["final"]["path"])
+    assert final_path.parent == tmp_path / "output" / "director" / project["id"] / "final"
+    assert final_path.is_file()
 
 
 def test_export_feed_writes_three_files(tmp_path: Path) -> None:
@@ -310,6 +313,24 @@ def test_export_feed_writes_three_files(tmp_path: Path) -> None:
     result = service.export_feed(project["id"])
     assert [item["name"] for item in result["files"]] == ["段01_8s_摊牌.txt", "图槽表.md", "清单.json"]
     assert (tmp_path / "output" / "director" / project["id"] / "feed" / "清单.json").is_file()
+
+
+def test_reconcile_relocates_legacy_final_to_output(tmp_path: Path) -> None:
+    store, service, _runner, _jobs = _service(tmp_path)
+    project = _project(store)
+    old_dir = store.media_dir(project["id"], "final")
+    old = old_dir / "concat.mp4"
+    old.write_bytes(b"legacy final")
+    project["final"] = {"status": "done", "path": str(old), "concatPath": str(old)}
+    store.save(project)
+
+    assert service.reconcile() == 1
+
+    settled = store.load(project["id"])
+    final = Path(settled["final"]["path"])
+    assert final == tmp_path / "output" / "director" / project["id"] / "final" / "concat.mp4"
+    assert final.is_file()
+    assert not old.exists()
 
 
 def test_confirm_requires_validation_and_sets_stale(tmp_path: Path) -> None:

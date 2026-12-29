@@ -141,7 +141,7 @@
 > 发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希；`dist\` 仅留安装包（免安装目录已按脚本移除）。
 > `build.ps1` / `installer\installer.nsi` 的 UTF-8 BOM 复核仍在（`EF BB BF`）。**未发布** GitHub Release。
 >
-> **构建记录（2026-12-29，`0.21.0`，投喂包导出反馈后重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0` 完整流水线通过（前端、PyInstaller 47.7 MB、冒烟、NSIS）；冒烟健康检查通过（引擎未激活 / installable，RTX 5090 / 驱动 621.47）。产物：`dist\TelaDesktop-Setup-0.21.0.exe` **24,428,730 B**，SHA256 `FC22A63EAF8BCDEC931C80F87DFF37B31AD0591BE50E6C0C1E3360B0C83D3641`，FileVersion/ProductVersion `0.21.0`；发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希。
+> **构建记录（2026-12-29，`0.21.0`，成片输出位置与产物路径操作后重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0` 完整流水线通过（前端、PyInstaller 47.7 MB、冒烟、NSIS）；冒烟健康检查通过（引擎未激活 / installable，RTX 5090 / 驱动 621.47）。产物：`dist\TelaDesktop-Setup-0.21.0.exe` **24,439,104 B**，SHA256 `0132F2B3F697F83C48292E73F87DF76DAF4E5727C3F5A9A5F916F37ED0A508A4`，FileVersion/ProductVersion `0.21.0`；发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希。
 >
 > **UI/UX 优化与大纲流式（2026-12-28，同版本）**：按 `ui-ux-pro-max` 做了一轮导演台视觉 / 交互重构：
 > 创建页入口改为 100% 等宽分段选项卡（`role=tablist`）；「一句话创意」升级为多行 `textarea`；
@@ -271,6 +271,10 @@
 > `jobId` 每秒读取任务进度（`phase` / `pct`）拼进整体进度，渲染中实时刷新。
 > ⑱ 投喂包导出反馈：导出按钮改为独立 mutation，点击后显示 loading，成功时弹出“投喂包已导出”
 > 并显示文件数 / 目录，同时自动定位到投喂包文件夹；失败时明确提示错误。
+> ⑲ 渲染产物输出位置与路径操作：成片 / 合成中间文件固定写入
+> `<output>/director/<projectId>/final/`，跨卷时用 `shutil.copy2` 而不是会失败的 `Path.replace`；
+> 启动 `reconcile()` 会把旧项目落在数据目录的成片迁回 `tela-output/director/<projectId>/final/`；
+> 渲染界面成片与投喂包路径改为任务详情同款产物行，路径末尾提供「路径」复制和「定位」按钮。
 
 ## 0.20.0 图像 / 视频超分（2026-12-27）
 

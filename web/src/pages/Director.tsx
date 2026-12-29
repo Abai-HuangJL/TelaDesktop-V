@@ -9,6 +9,7 @@ import {
   Button,
   Card,
   CardBody,
+  CopyButton,
   EmptyState,
   Field,
   ImageLightbox,
@@ -1312,12 +1313,42 @@ export function DirectorPage({
                   preload="metadata"
                   src={api.mediaUrl(project.final.path)}
                 />
-                <p className="muted mono small" title={project.final.path}>
-                  成片：{project.final.path}
-                </p>
+                <ul className="artifact-list">
+                  <li className="artifact-row">
+                    <Badge tone="neutral">成片</Badge>
+                    <span className="mono truncate artifact-path" title={project.final.path}>
+                      {project.final.path}
+                    </span>
+                    <CopyButton value={project.final.path} label="路径" />
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void api.reveal(project.final.path).catch(() => undefined)}
+                    >
+                      定位
+                    </Button>
+                  </li>
+                </ul>
               </div>
             )}
-            {project.feed.dir && <p className="mono small">投喂包：{project.feed.dir}</p>}
+            {project.feed.dir && (
+              <ul className="artifact-list">
+                <li className="artifact-row">
+                  <Badge tone="neutral">投喂包</Badge>
+                  <span className="mono truncate artifact-path" title={project.feed.dir}>
+                    {project.feed.dir}
+                  </span>
+                  <CopyButton value={project.feed.dir} label="路径" />
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void api.reveal(project.feed.dir).catch(() => undefined)}
+                  >
+                    定位
+                  </Button>
+                </li>
+              </ul>
+            )}
           </CardBody>
         </Card>
       )}

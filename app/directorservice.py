@@ -9,6 +9,7 @@ it only drives the store, the runner, the job store and ffmpeg.
 from __future__ import annotations
 
 import logging
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -637,17 +638,22 @@ class DirectorService:
         paths = [str(s.get("videoPath") or "") for s in shots]
         if not paths or any(not Path(p).is_file() for p in paths):
             raise DirectorError("有分镜视频缺失，无法合成", "DIRECTOR_MERGE_SHOT_MISSING")
-        concat_dir = self.store.media_dir(project_id, "final")
+        concat_path = self.store.output_media_dir(project_id, "final") / "concat.mp4"
         out_dir = self.store.output_media_dir(project_id, "final")
-        concat_path = concat_dir / "concat.mp4"
         title = str(project.get("title") or "director")
         final_path = out_dir / f"{_safe_title(title)}.mp4"
         mvmedia.concat_shots(self._ffmpeg(), paths, concat_path, keep_audio=True)
         try:
             concat_path.replace(final_path)
         except OSError:
-            final_path = concat_path
-        project["final"] = {"status": "done", "path": str(final_path), "concatPath": str(concat_path)}
+            # Keep the final inside tela-output even when the concat directory
+            # and the settings output directory are on different volumes.
+            shutil.copy2(concat_path, final_path)
+            try:
+                concat_path.unlink()
+            except OSError:
+                pass
+        project["final"] = {"status": "done", "path": str(final_path), "concatPath": str(final_path)}
         project.setdefault("stages", {})["render"] = "done"
         project = self.store.save(project)
         self._emit(project_id, "render", "done", message="成片已合成")
@@ -800,6 +806,37 @@ class DirectorService:
         except Exception:  # noqa: BLE001
             log.warning("could not persist failed director stage %s", project_id, exc_info=True)
 
+    def _relocate_final(self, project_id: str, project: dict[str, Any]) -> bool:
+        final = project.get("final")
+        if not isinstance(final, dict) or str(final.get("status") or "") != "done":
+            return False
+        current_value = str(final.get("path") or "")
+        if not current_value:
+            return False
+        current = Path(current_value)
+        if not current.is_file():
+            return False
+        target_dir = self.store.output_dir(project_id) / "final"
+        target = target_dir / current.name
+        try:
+            if current.resolve() == target.resolve():
+                return False
+        except OSError:
+            return False
+        try:
+            target_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(current, target)
+        except OSError:
+            log.warning("could not relocate director final %s", project_id, exc_info=True)
+            return False
+        try:
+            current.unlink()
+        except OSError:
+            pass
+        final["path"] = str(target)
+        final["concatPath"] = str(target)
+        return True
+
     def reconcile(self) -> int:
         changed = 0
         for item in self.store.list():
@@ -808,6 +845,8 @@ class DirectorService:
             except DirectorError:
                 continue
             dirty = False
+            if self._relocate_final(str(item["id"]), project):
+                dirty = True
             for stage in ("assets", "render"):
                 if project.get("stages", {}).get(stage) == "running":
                     project["stages"][stage] = "failed" if stage == "render" else "done"
