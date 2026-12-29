@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, CheckCircle2, Cloud, Cpu, FileDown, Play, RefreshCw, Square } from "lucide-react";
+import { ArrowLeft, BookOpen, CheckCircle2, Cloud, Cpu, FileDown, Play, RefreshCw, Square } from "lucide-react";
 import { api, ApiError } from "../lib/api";
-import type { DirectorAsset, DirectorOptions, DirectorProject, DirectorShot, DirectorThinkingLevel } from "../lib/types";
+import type { DirectorAsset, DirectorOptions, DirectorProject, DirectorShot, DirectorThinkingLevel, MinimalProfile } from "../lib/types";
 import { DIRECTOR_HASH } from "../lib/router";
 import {
   Badge,
@@ -23,6 +23,7 @@ import {
 import { useDirectorStream } from "../stores/director";
 import { OutlineView } from "../components/director/OutlineView";
 import { ScriptView } from "../components/director/ScriptView";
+import { ModelReadDialog } from "../components/models/ModelReadDialog";
 import { toast } from "../stores/toasts";
 
 const STAGE_KEYS = ["g0", "outline", "script", "assets", "shots", "compile", "render"] as const;
@@ -78,6 +79,22 @@ function serviceHost(url: string): string {
   }
 }
 
+function selectedRenderModel(project: DirectorProject, profile: MinimalProfile | undefined) {
+  const checkpoints = profile?.checkpoints ?? [];
+  const value =
+    project.render.checkpoint ||
+    checkpoints.find((item) => item.selected)?.value ||
+    profile?.defaultCheckpoint ||
+    "";
+  const item = checkpoints.find((entry) => entry.value === value);
+  return { value, name: item?.name || value || "默认主模型", item };
+}
+
+function shortModelName(value: string, max = 28) {
+  const name = value.replace(/\.safetensors$/i, "");
+  return name.length > max ? `${name.slice(0, max - 1)}…` : name;
+}
+
 const LOCAL_STATE_LABEL: Record<string, string> = {
   stopped: "未启动",
   starting: "启动中",
@@ -114,6 +131,13 @@ export function DirectorPage({
     },
   });
   const optionsQuery = useQuery({ queryKey: ["director-options"], queryFn: () => api.directorOptions() });
+  const renderCheckpoint = projectQuery.data?.project?.render?.checkpoint ?? "";
+  const renderProfileQuery = useQuery({
+    queryKey: ["director-render-profile", projectId, renderCheckpoint],
+    queryFn: () => api.minimalProfile("ref2va-multi", renderCheckpoint),
+    enabled: stage === "render" && Boolean(projectQuery.data?.project),
+    staleTime: 30_000,
+  });
   const llmStatusQuery = useQuery({
     queryKey: ["llm"],
     queryFn: api.llm,
@@ -123,6 +147,8 @@ export function DirectorPage({
   const llmStatus = llmStatusQuery.data;
   const project = projectQuery.data?.project;
   const options = optionsQuery.data;
+  const renderProfile = renderProfileQuery.data?.profile;
+  const selectedRenderCheckpoint = project ? selectedRenderModel(project, renderProfile) : null;
   const stream = useDirectorStream();
   const streamHere = stream.projectId === projectId && stream.stage === stage;
 
@@ -152,6 +178,7 @@ export function DirectorPage({
   });
 
   const [anchorOpen, setAnchorOpen] = useState(false);
+  const [renderReadOpen, setRenderReadOpen] = useState(false);
   const [previewAsset, setPreviewAsset] = useState<DirectorAsset | null>(null);
   const [anchorName, setAnchorName] = useState("");
   const [anchorPrompt, setAnchorPrompt] = useState("");
@@ -216,6 +243,30 @@ export function DirectorPage({
   }
 
   const stages = project.stages || {};
+  const renderFixed = renderProfile?.fixed;
+  const selfLift = project.render.selfLift;
+  const renderReadItems = [
+    { label: "主模型", value: selectedRenderCheckpoint?.name || "默认主模型" },
+    {
+      label: "LoRA",
+      value: renderFixed ? `${renderFixed.lora} · ${renderFixed.loraMode} · ${renderFixed.loraStrength}` : project.render.lora || "按默认模型组合",
+    },
+    { label: "采样器", value: project.render.sampler || renderFixed?.sampler || "euler" },
+    { label: "步数", value: String(project.render.steps || renderFixed?.steps || 8) },
+    {
+      label: "SelfLift",
+      value: `${selfLift.enabled ? "启用" : "关闭"} · ${renderFixed?.stage1Steps ?? 5}+${renderFixed?.stage2Steps ?? 3} · ${selfLift.scale}×（默认 ${renderFixed?.scale ?? 2}×）`,
+    },
+    { label: "DiT 精度", value: project.render.quantDit || renderFixed?.quantDit || "int8" },
+    {
+      label: "画幅 / 分辨率",
+      value: `当前 ${project.g0.aspect} / ${project.render.megapixels} MP；默认 ${renderFixed?.aspect ?? "9:16"} / ${renderFixed?.megapixels ?? 0.5} MP`,
+    },
+    { label: "时长", value: `按分镜段 4–15 s；默认 ${renderFixed?.durationS ?? 5} s` },
+    { label: "音频", value: "generate（逐段生成后合成保留）" },
+    { label: "帧数", value: "导演帧网格：6 s=158 帧，8 s=192 帧" },
+    { label: "seed / 元数据", value: "-1 / none" },
+  ];
   const canStage = (name: StageKey) => stages[name] !== "running" && !running;
   const thinkingLevel: DirectorThinkingLevel = project.llm?.thinking ?? "off";
   const saveThinking = (value: DirectorThinkingLevel) => {
@@ -924,6 +975,22 @@ export function DirectorPage({
         caption={previewAsset ? `${ROLE_LABEL[previewAsset.role] || previewAsset.role} · ${previewAsset.name}` : ""}
       />
 
+      <ModelReadDialog
+        open={renderReadOpen}
+        onOpenChange={setRenderReadOpen}
+        title={
+          <span className="row gap-2">
+            <BookOpen size={18} /> 渲染 · 必读
+          </span>
+        }
+        description="生成视频的模型组合、默认参数、依赖模型与目录结构。"
+        items={renderReadItems}
+        dependencies={renderProfile?.dependencies ?? []}
+        modelsRoot={renderProfile?.modelsRoot ?? ""}
+        selectedCheckpointName={selectedRenderCheckpoint?.name}
+        onOpenAssets={() => onNavigate("#/assets")}
+      />
+
       {stage === "shots" && (
         <Card>
           <CardBody>
@@ -1049,11 +1116,43 @@ export function DirectorPage({
       {stage === "render" && (
         <Card>
           <CardBody>
-            <h2>渲染</h2>
+            <div className="render-head">
+              <h2>渲染</h2>
+              <div className="render-combo">
+                <span className="render-combo-title">生成模型组合</span>
+                <span title={selectedRenderCheckpoint?.name || "默认主模型"}>
+                  <Badge tone="accent" className="render-combo-badge">
+                    {shortModelName(selectedRenderCheckpoint?.name || "默认主模型")}
+                  </Badge>
+                </span>
+                {(project.render.lora || renderFixed?.lora) && (
+                  <span title={project.render.lora || renderFixed?.lora}>
+                    <Badge tone="neutral" className="render-combo-badge">
+                      LoRA {shortModelName(project.render.lora || renderFixed?.lora || "")}
+                    </Badge>
+                  </span>
+                )}
+                <Badge tone="neutral">
+                  {project.render.sampler || renderFixed?.sampler || "euler"} · {project.render.steps || renderFixed?.steps || 8} 步
+                </Badge>
+                <Badge tone="neutral">SelfLift {selfLift.enabled ? `${selfLift.scale}×` : "关闭"}</Badge>
+                <Badge tone="neutral">DiT {project.render.quantDit || renderFixed?.quantDit || "int8"}</Badge>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={<BookOpen size={14} />}
+                  disabled={renderProfileQuery.isLoading}
+                  onClick={() => setRenderReadOpen(true)}
+                >
+                  必读
+                </Button>
+              </div>
+            </div>
             <div className="render-settings-row">
               <RenderSettings
                 project={project}
                 options={options}
+                profile={renderProfile}
                 onSave={(patch) => call(() => api.directorRenderSettings(projectId, patch))}
               />
               <div className="render-settings-actions">
@@ -1106,18 +1205,42 @@ function StreamText({ text, placeholder }: { text: string; placeholder: string }
 function RenderSettings({
   project,
   options,
+  profile,
   onSave,
 }: {
   project: DirectorProject;
   options: DirectorOptions | undefined;
+  profile?: MinimalProfile;
   onSave: (patch: Record<string, unknown>) => void;
 }) {
   const dims = options?.dimensions.find(
     (item) => item.aspect === project.g0.aspect && Math.abs(item.megapixels - project.render.megapixels) < 1e-6,
   );
+  const model = selectedRenderModel(project, profile);
+  const checkpoints = profile?.checkpoints ?? [];
   return (
     <div className="render-settings-main">
-      <label className="render-resolution">
+      <label className="render-inline-field render-model-field">
+        <span className="field-label">基础模型</span>
+        <Select
+          aria-label="基础模型"
+          value={model.value}
+          disabled={checkpoints.length === 0}
+          onChange={(event) => onSave({ checkpoint: event.target.value })}
+        >
+          {checkpoints.length === 0 && (
+            <option value={model.value}>{profile ? "没有可用基础模型" : "正在读取模型…"}</option>
+          )}
+          {checkpoints.length > 0 && !model.item && <option value={model.value}>{model.value}</option>}
+          {checkpoints.map((item) => (
+            <option key={item.value || item.name} value={item.value}>
+              {item.name}
+              {item.experimental ? "（实验）" : ""}
+            </option>
+          ))}
+        </Select>
+      </label>
+      <label className="render-inline-field">
         <span className="field-label">分辨率</span>
         <Select
           aria-label="分辨率"
