@@ -175,6 +175,19 @@ class AudioModel:
         )
 
     @property
+    def requiresReferenceText(self) -> bool:
+        """Whether cloning with this model needs the reference transcript.
+
+        The checkpoint spec is authoritative (F5-TTS marks ``reference_text``
+        required).  CosyVoice3 zero-shot cloning always aligns the prompt
+        recording with its words, so the transcript is mandatory for that
+        family even when an older export omits the ``required`` flag.
+        """
+        if "reference_text" in self.required_options:
+            return True
+        return self.family.casefold() == COSYVOICE3_FAMILY
+
+    @property
     def supportsInstruct(self) -> bool:
         """Whether the family accepts a natural-language instruction (CosyVoice3).
 
@@ -235,10 +248,11 @@ class AudioModel:
             "supportsEmotion": self.supportsEmotion,
             "supportsInstruct": self.supportsInstruct,
             "supportsStylePrefix": self.supportsStylePrefix,
-            # Whether the checkpoint itself declares ``reference_text`` as
-            # mandatory (for example F5-TTS).  Family metadata is authoritative;
-            # older exports without an option list are treated as not required.
-            "requiresReferenceText": "reference_text" in self.required_options,
+            # Whether the checkpoint or its family requires the reference
+            # transcript (F5-TTS via spec; CosyVoice3 always).  Family metadata
+            # is authoritative; older exports without an option list are
+            # treated as not required unless the family demands it.
+            "requiresReferenceText": self.requiresReferenceText,
             "cloneSupported": self.clone_supported,
         }
 
@@ -614,13 +628,20 @@ def validate_clone_text(text: str) -> str:
     return value
 
 
-def validate_reference_text(text: str) -> str:
-    """Optional transcript of the reference recording.
+def validate_reference_text(text: str, *, required: bool = False) -> str:
+    """Transcript of the reference recording.
 
     Some clone families (F5-TTS, Qwen3 TTS, CosyVoice3) use it to align the
-    prompt audio with its words.  Others ignore it, so an empty value is valid.
+    prompt audio with its words.  Others ignore it, so an empty value is valid
+    unless the selected model requires it.
     """
     value = str(text or "").strip()
+    if required and not value:
+        raise AudioError(
+            "当前模型必须填写参考内容",
+            "AUDIO_REFERENCE_TEXT_REQUIRED",
+            "请填写参考音频里说的文字；可点击「提取音频内容」用 ASR 自动识别后核对",
+        )
     if len(value) > MAX_REFERENCE_TEXT:
         raise AudioError(
             f"参考内容不能超过 {MAX_REFERENCE_TEXT} 字",

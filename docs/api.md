@@ -413,7 +413,10 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 `supportsEmotion` / `supportsInstruct`（CosyVoice3 自然语言指令）/
 `supportsStylePrefix`（VoxCPM2 文本前缀，需模型声明 `reference_text` 或 `ultimate_clone`））。
 模型在 `options.request` 中把 `reference_text` 标为 `required` 时 `requiresReferenceText`
-为 true，例如 F5-TTS。命令行只传模型声明支持的参数：
+为 true（例如 F5-TTS）；**CosyVoice3 家族始终为 true**（零样本克隆必须用参考音频的
+文字对齐），无论权重头是否标注 `required`。选中的模型 `requiresReferenceText` 为 true
+而 `referenceText` 为空（或只有空白）时，`POST /api/audio/clone` 在入队前返回
+`400 AUDIO_REFERENCE_TEXT_REQUIRED`；其他模型仍可留空。命令行只传模型声明支持的参数：
 `interval_silence_ms`、`--language`、`--seed` 在模型不支持时省略；`--reference-text`
 在任务带有非空 `referenceText` 时传入。IndexTTS2 情感参数经 `--request-option <name>=<value>` 下发，
 CLI 名对齐内嵌 model_spec：`use_emotion_text` / `emotion_text` / `emotion_vector=[v,...]` /

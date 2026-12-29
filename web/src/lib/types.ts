@@ -374,7 +374,7 @@ export interface AudioModelStatus {
   supportsInstruct: boolean;
   /** Style cue prepended to the synthesis text (VoxCPM2). */
   supportsStylePrefix: boolean;
-  /** The checkpoint requires a reference transcript for voice cloning (F5-TTS). */
+  /** The checkpoint or its family requires a reference transcript (F5-TTS, CosyVoice3). */
   requiresReferenceText: boolean;
   cloneSupported: boolean;
 }

@@ -121,7 +121,8 @@ def test_clone_model_reports_required_reference_text(tmp_path: Path) -> None:
     assert model["directory"] == "F5TTS-GGUF"
     assert model["requiresReferenceText"] is True
     assert model["requestOptions"] == ["reference_text", "seed"]
-    # A family that does not mark the transcript as mandatory keeps it optional.
+    # CosyVoice3 zero-shot cloning always needs the prompt transcript, even
+    # when an older export does not flag ``reference_text`` as required.
     _tts_model(
         root,
         "CosyVoice3-GGUF",
@@ -129,7 +130,16 @@ def test_clone_model_reports_required_reference_text(tmp_path: Path) -> None:
         request_options=("reference_text",),
     )
     clones = {item["directory"]: item for item in audio.models_public(tmp_path / "models")["clones"]}
-    assert clones["CosyVoice3-GGUF"]["requiresReferenceText"] is False
+    assert clones["CosyVoice3-GGUF"]["requiresReferenceText"] is True
+    # A family that does not mark the transcript as mandatory keeps it optional.
+    _tts_model(
+        root,
+        "IndexTTS2.5-GGUF",
+        family="index_tts2",
+        request_options=("reference_text", "seed"),
+    )
+    clones = {item["directory"]: item for item in audio.models_public(tmp_path / "models")["clones"]}
+    assert clones["IndexTTS2.5-GGUF"]["requiresReferenceText"] is False
 
 
 def test_clone_models_are_discovered_under_tts_only(tmp_path: Path) -> None:
@@ -198,6 +208,13 @@ def test_reference_text_is_optional_and_bounded() -> None:
     with pytest.raises(audio.AudioError) as exc:
         audio.validate_reference_text("字" * 1001)
     assert exc.value.code == "AUDIO_REFERENCE_TEXT_TOO_LONG"
+
+
+def test_reference_text_can_be_required_per_model() -> None:
+    assert audio.validate_reference_text(" 内容 ", required=True) == "内容"
+    with pytest.raises(audio.AudioError) as exc:
+        audio.validate_reference_text("   ", required=True)
+    assert exc.value.code == "AUDIO_REFERENCE_TEXT_REQUIRED"
 
 
 def test_source_validation_rejects_unknown_extension(tmp_path: Path) -> None:
@@ -1050,7 +1067,14 @@ def test_runner_clone_uses_selected_tts_model(tmp_path: Path, monkeypatch) -> No
         request_options=("text_chunk_size", "text_chunk_mode", "seed"),
     )
     runner, store = _runner(tmp_path, monkeypatch, kind="audio-clone")
-    job = runner.submit_clone(str(reference), "你好", language="ko", model="CosyVoice3-GGUF", seed=7)
+    job = runner.submit_clone(
+        str(reference),
+        "你好",
+        language="ko",
+        model="CosyVoice3-GGUF",
+        seed=7,
+        reference_text="参考音频内容",
+    )
     finished = _wait(store, job["id"])
     assert finished["status"] == "succeeded", finished.get("error")
     spec = finished["spec"]
@@ -1082,6 +1106,50 @@ def test_runner_clone_rejects_unknown_model(tmp_path: Path, monkeypatch) -> None
     with pytest.raises(JobError) as exc:
         runner.submit_clone(str(reference), "你好", model="Missing-GGUF")
     assert exc.value.code == "AUDIO_MODEL_UNKNOWN"
+
+
+def test_runner_clone_requires_reference_text_for_cosyvoice3(tmp_path: Path, monkeypatch) -> None:
+    reference = tmp_path / "ref.wav"
+    reference.write_bytes(b"RIFF")
+    _tts_model(
+        tmp_path / "models" / "audio_models",
+        "CosyVoice3-GGUF",
+        family="cosyvoice3",
+        name="CosyVoice3",
+        request_options=("reference_text", "seed"),
+    )
+    runner, store = _runner(tmp_path, monkeypatch, kind="audio-clone")
+    with pytest.raises(JobError) as exc:
+        runner.submit_clone(str(reference), "你好", model="CosyVoice3-GGUF")
+    assert exc.value.code == "AUDIO_REFERENCE_TEXT_REQUIRED"
+    # A whitespace-only transcript is still empty.
+    with pytest.raises(JobError) as exc:
+        runner.submit_clone(str(reference), "你好", model="CosyVoice3-GGUF", reference_text="   ")
+    assert exc.value.code == "AUDIO_REFERENCE_TEXT_REQUIRED"
+    job = runner.submit_clone(
+        str(reference), "你好", model="CosyVoice3-GGUF", reference_text="参考音频内容"
+    )
+    finished = _wait(store, job["id"])
+    assert finished["status"] == "succeeded", finished.get("error")
+    assert finished["spec"]["referenceText"] == "参考音频内容"
+
+
+def test_runner_clone_keeps_reference_text_optional_for_other_models(tmp_path: Path, monkeypatch) -> None:
+    reference = tmp_path / "ref.wav"
+    reference.write_bytes(b"RIFF")
+    _tts_model(
+        tmp_path / "models" / "audio_models",
+        "IndexTTS2.5-GGUF",
+        family="index_tts2",
+        name="IndexTTS2.5",
+        request_options=("reference_text", "seed"),
+    )
+    runner, store = _runner(tmp_path, monkeypatch, kind="audio-clone")
+    job = runner.submit_clone(str(reference), "你好", model=audio.DEFAULT_CLONE_MODEL_DIR)
+    finished = _wait(store, job["id"])
+    assert finished["status"] == "succeeded", finished.get("error")
+    assert finished["spec"]["referenceText"] == ""
+    assert "--reference-text" not in finished["argv"]
 
 
 def test_runner_clone_rejects_long_text(tmp_path: Path, monkeypatch) -> None:

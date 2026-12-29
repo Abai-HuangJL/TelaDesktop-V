@@ -486,7 +486,11 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
                     setReferenceText(event.target.value);
                     setReferenceTextAuto(false);
                   }}
-                  placeholder="参考音频里说的文字内容（可选，最多 1000 字）"
+                  placeholder={
+                    requiresReferenceText
+                      ? "当前模型必须填写参考音频里说的文字内容（最多 1000 字）"
+                      : "参考音频里说的文字内容（可选，最多 1000 字）"
+                  }
                 />
                 <span className={`field-hint ${referenceOverLimit ? "warn-text" : ""}`}>
                   {referenceHint}

@@ -277,6 +277,11 @@ class AudioRunner:
                 lang = normalize_language(language, allowed=allowed)
             else:
                 lang = "auto"
+            # CosyVoice3 zero-shot cloning needs the prompt transcript even when
+            # an older checkpoint does not flag ``reference_text`` as required;
+            # other families keep it optional unless their spec demands it.
+            if clone.requiresReferenceText:
+                reference_value = validate_reference_text(reference_value, required=True)
             # VoxCPM2's AudioVAE encoder reserves a fixed sample capacity; a
             # 15-second default rejects longer references even though the page
             # recommends 5–15 s and users commonly provide a bit more.  Probe
