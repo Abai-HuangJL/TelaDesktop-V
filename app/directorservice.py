@@ -283,8 +283,9 @@ class DirectorService:
             items = [i for i in (project.get("assets") or {}).get("items") or [] if isinstance(i, dict)]
             changed = False
             for item in items:
-                if item.get("slot") and str(item.get("status") or "") == "rendering":
+                if item.get("slot") and str(item.get("status") or "") in {"rendering", "failed"}:
                     item["status"] = "pending"
+                    item["error"] = ""
                     changed = True
             pending = [i for i in items if i.get("slot") and i.get("status") == "pending"]
             if asset_id:

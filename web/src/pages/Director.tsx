@@ -291,7 +291,7 @@ export function DirectorPage({
 
   const streamNoun = stage === "assets" ? "资产" : stage === "script" ? "剧本" : "大纲";
   const pendingAssetCount = project.assets.items.filter(
-    (item) => Boolean(item.slot) && !item.textOnly && item.status === "pending",
+    (item) => Boolean(item.slot) && !item.textOnly && ["pending", "failed"].includes(item.status),
   ).length;
   const scriptCheckStreaming = stage === "script" && project.entry === "script";
   const assetStreaming = stage === "assets";

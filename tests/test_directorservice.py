@@ -201,6 +201,28 @@ def test_start_assets_with_asset_id_generates_only_that_asset(tmp_path: Path, mo
     assert items["a2"]["image"]["path"].endswith("02_prop.png")
 
 
+def test_start_assets_retries_failed_item_on_new_run(tmp_path: Path, monkeypatch) -> None:
+    store, service, _runner, _jobs = _service(tmp_path)
+    project = _project(store)
+    project["assets"]["items"][0]["status"] = "failed"
+    project["stages"]["assets"] = "failed"
+    store.save(project)
+    calls: list[str] = []
+
+    def fake_generate(project_id: str, _project: dict, asset: dict) -> tuple[str, str]:
+        calls.append(str(asset.get("id")))
+        asset["status"] = "rendered"
+        service._patch_asset(project_id, str(asset.get("id")), asset)
+        return "succeeded", ""
+
+    monkeypatch.setattr(service, "_generate_asset", fake_generate)
+    service.start_assets(project["id"])
+    settled = _wait(store, project["id"], lambda p: p["stages"]["assets"] in {"done", "failed"})
+    assert settled["stages"]["assets"] == "done"
+    assert calls == ["a1"]
+    assert settled["assets"]["items"][0]["status"] == "rendered"
+
+
 def test_assets_generate_runs_ideogram_then_upscale(tmp_path: Path, monkeypatch) -> None:
     _fake_media(monkeypatch)
     store, service, runner, _jobs = _service(tmp_path)
