@@ -28,6 +28,7 @@ import { toast } from "../stores/toasts";
 const STAGE_KEYS = ["g0", "outline", "script", "assets", "shots", "compile", "render"] as const;
 type StageKey = (typeof STAGE_KEYS)[number];
 const STAGE_LABELS: Record<StageKey, string> = {
+
   g0: "锁卡",
   outline: "大纲",
   script: "剧本",
@@ -35,6 +36,14 @@ const STAGE_LABELS: Record<StageKey, string> = {
   shots: "分镜",
   compile: "提示词",
   render: "渲染",
+};
+const NEXT_STAGE: Partial<Record<StageKey, StageKey>> = {
+  g0: "outline",
+  outline: "script",
+  script: "assets",
+  assets: "shots",
+  shots: "compile",
+  compile: "render",
 };
 const STATUS_LABEL: Record<string, string> = {
   idle: "未开始",
@@ -221,7 +230,13 @@ export function DirectorPage({
   };
 
   const saveG0 = (patch: Record<string, unknown>) => call(() => api.directorPatch(projectId, patch));
-  const confirm = (name: StageKey) => call(() => api.directorConfirm(projectId, name));
+  const confirm = (name: StageKey) =>
+    act.mutate(() => api.directorConfirm(projectId, name), {
+      onSuccess: () => {
+        const next = NEXT_STAGE[name];
+        if (next) setStage(next);
+      },
+    });
   const reopen = (name: StageKey) => call(() => api.directorReopen(projectId, name));
   const generateOutline = () => {
     useDirectorStream.getState().begin(projectId, "outline", thinkingLevel);
