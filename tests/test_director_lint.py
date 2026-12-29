@@ -80,6 +80,13 @@ def test_lint_accepts_inline_section_headers_and_lead_in_text() -> None:
     assert result["fails"] == []
 
 
+def test_lint_long_shot_is_warning_not_blocker() -> None:
+    body = "[Shot 1] " + " ".join(["word"] * 130) + " still."
+    result = lint_prompt(_prompt(body), 8.0, ["<Picture 1>"])
+    assert not any(item["code"] == "D_LINT_WORDS" for item in result["fails"])
+    assert any(item["code"] == "D_LINT_WORDS" and item["level"] == "warn" for item in result["warns"])
+
+
 def test_lint_freeze_warning_and_aspect() -> None:
     text = _prompt("[Shot 1] A man sits at a desk and leaves.")
     result = lint_project({**_project(), "shots": [{**_project()["shots"][0], "prompt": {"text": text}}]})

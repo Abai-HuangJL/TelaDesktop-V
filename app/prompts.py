@@ -724,6 +724,7 @@ class PromptService:
 
         plan = director_prompt.compile_plan(payload, settings_section)
         messages = plan["messages"]
+        base_messages = list(messages)
         labels = plan["labels"]
         label_strings = [str(item.get("label") or "") if isinstance(item, dict) else str(item) for item in labels]
         seconds = float(plan["seconds"])
@@ -731,7 +732,15 @@ class PromptService:
         best: tuple[dict[str, Any], ChatResult, list[Any]] | None = None
         for _attempt in range(3):
             self._phase(request_id, "generating", "编译 H3 提示词…", started)
-            result = self._director_stage_chat(provider, messages, config, thinking_level=thinking_level)
+            try:
+                result = self._director_stage_chat(provider, messages, config, thinking_level=thinking_level)
+            except LlmError:
+                # A repair round must not throw away an already usable first
+                # draft. Local models sometimes loop on the rewrite request;
+                # keep the best draft and let the user edit / confirm it.
+                if best is None:
+                    raise
+                break
             prompt = finalize(
                 result.content,
                 target="Ref2VA",
@@ -750,10 +759,13 @@ class PromptService:
                 best = (prompt, result, retry_defects)
             if not retry_defects:
                 break
+            repair = director_prompt.repair_instruction(retry_defects, json_only=False)
             messages = [
-                *messages,
-                {"role": "assistant", "content": result.content},
-                {"role": "user", "content": director_prompt.repair_instruction(retry_defects, json_only=False)},
+                *base_messages[:-1],
+                {
+                    "role": "user",
+                    "content": f"{base_messages[-1]['content']}\n\n{repair}",
+                },
             ]
         assert best is not None
         prompt, result, _retry_defects = best

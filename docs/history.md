@@ -141,7 +141,7 @@
 > 发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希；`dist\` 仅留安装包（免安装目录已按脚本移除）。
 > `build.ps1` / `installer\installer.nsi` 的 UTF-8 BOM 复核仍在（`EF BB BF`）。**未发布** GitHub Release。
 >
-> **构建记录（2026-12-29，`0.21.0`，分镜阶段流式与名称映射后重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0` 完整流水线通过（前端、PyInstaller 47.7 MB、冒烟、NSIS）；冒烟健康检查通过（引擎未激活 / installable，RTX 5090 / 驱动 621.47）。产物：`dist\TelaDesktop-Setup-0.21.0.exe` **24,428,468 B**，SHA256 `D1544C3FDF341ACBE65CA5945DBB82AA21B507DAFFE621633DC55A9814E51D15`，FileVersion/ProductVersion `0.21.0`；发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希。
+> **构建记录（2026-12-29，`0.21.0`，H3 编译与保留度修复后重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0 -SkipWeb` 完整流水线通过（PyInstaller 47.7 MB、冒烟、NSIS；前端未改沿用上次 bundle）；冒烟健康检查通过（引擎未激活 / installable，RTX 5090 / 驱动 621.47）。产物：`dist\TelaDesktop-Setup-0.21.0.exe` **24,431,916 B**，SHA256 `ED0C61AC5D18F33338166347DE5278C3258EA4E91F75AD1824984FF2A2511329`，FileVersion/ProductVersion `0.21.0`；发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希。
 >
 > **UI/UX 优化与大纲流式（2026-12-28，同版本）**：按 `ui-ux-pro-max` 做了一轮导演台视觉 / 交互重构：
 > 创建页入口改为 100% 等宽分段选项卡（`role=tablist`）；「一句话创意」升级为多行 `textarea`；
@@ -245,6 +245,13 @@
 > `speaker` 同时接受资产 `id` 与名称，名称会映射回 id；`shots` 接入 `director.stream` 流式输出
 > （正在切分镜 / 分镜已切分 / 分镜切分失败）并接入关闭思考的预算 0 与取消令牌。真机复测：
 > `attempts=1`、4 段、`defects=[]`、`reasoning_events=0`。全量 **1683 passed**（新增分镜名称映射测试）。
+> ⑫ H3 提示词编译修复：首轮编译输出完整但触发两个问题——`retention_analysis` 校验错误要求
+> `<Picture N>`（H3 六段式实际用 `<Subject N> (image)`），以及单镜 127 词被 `D_LINT_WORDS` 判为阻断；
+> 编译循环因此追加坏答案重写，第二轮本地模型生成 16,384 tokens 后空答。现在 retention 校验按
+> `<Subject N>` 比对；单镜超过 100 词改为警告、超过 160 词才阻断；编译修复改为基于原始消息重试
+> （不追加坏答案），修复轮次空答时保留最佳首稿而不是抛错。真机复测：首次编译即成功，
+> `defects=[]`、`warnings=[]`，单镜 127 词保留为警告。全量 **1686 passed**
+> （新增 retention Subject、长镜头警告、修复失败保留首稿 3 条测试）。
 
 ## 0.20.0 图像 / 视频超分（2026-12-27）
 

@@ -539,9 +539,15 @@ def validate_prompt(
                 warnings.append(f"<Picture {value}> 超出可用参考数量")
         if "retention_analysis" in text:
             retention = _section_value(text, "retention_analysis")
-            for item in labels:
-                if item["label"] not in retention:
-                    warnings.append(f"retention_analysis 未提到 {item['label']}")
+            # H3's six-section Ref2VA contract describes retained material by
+            # subject label (`<Subject 1> (image): fully_preserved`), not by
+            # `<Picture N>`. Checking picture labels here produced a false
+            # defect on otherwise valid prompts and sent compile into an
+            # unnecessary repair loop.
+            for value in sorted(defined, key=int):
+                label = f"<Subject {value}>"
+                if label not in retention:
+                    warnings.append(f"retention_analysis 未提到 {label}")
                     break
     else:
         description = _section_value(text, "integrated_multimodal_description")

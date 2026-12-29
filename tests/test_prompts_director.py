@@ -104,6 +104,76 @@ def test_director_stage_rejects_unknown_stage(tmp_path: Path) -> None:
     assert caught.value.code == "DIRECTOR_STAGE_INVALID"
 
 
+class _FailAfterFirstCloud(FakeCloud):
+    def chat(self, messages, **kwargs) -> ChatResult:
+        self.calls.append({"messages": messages, **kwargs})
+        if len(self.calls) == 1:
+            return ChatResult(
+                "subject_definitions: <Subject 1> is the man in <Picture 1>.\n"
+                "summary: reference generation — He stands.\n"
+                "retention_analysis: <Subject 1> (image): fully_preserved.\n"
+                "detailed_description: [Shot 1] He stands still, the camera holds still.\n"
+                "non_diegetic_music: N/A",
+                "m",
+                "stop",
+                1,
+                {},
+            )
+        raise LlmError("LLM_BAD_RESPONSE", "本地模型没有返回最终答案", "finish_reason=length")
+
+
+def test_compile_keeps_best_draft_when_repair_returns_nothing(tmp_path: Path) -> None:
+    service, _ = _service(tmp_path, [])
+    cloud = _FailAfterFirstCloud([])
+    service.cloud = cloud
+    project = {
+        "title": "Test",
+        "g0": {"aspect": "9:16", "styleBase": "BASE_ANIME", "seam": "hard-cut"},
+        "space": {"furniture": [], "positions": [], "directions": [], "doors": []},
+        "assets": {
+            "items": [
+                {
+                    "id": "a1",
+                    "slot": 1,
+                    "role": "character",
+                    "name": "Hero",
+                    "definition": "The man in Picture 1: short hair.",
+                    "textOnly": False,
+                }
+            ]
+        },
+        "shots": [
+            {
+                "index": 1,
+                "title": "Shot",
+                "durationS": 8.0,
+                "subjectIds": ["a1"],
+                "anchorIds": [],
+                "cuts": [
+                    {
+                        "n": 1,
+                        "at": 0,
+                        "action": "He stands still.",
+                        "framing": "medium",
+                        "angle": "side",
+                        "camera": "static",
+                        "dialogue": [],
+                    }
+                ],
+                "ambient": "wind",
+                "music": "N/A",
+                "seam": "hard-cut",
+            }
+        ],
+    }
+    result = service.generate_director_stage(
+        {"stage": "compile", "project": project, "shot": project["shots"][0]}
+    )
+    assert result["stage"] == "compile"
+    assert len(cloud.calls) == 2
+    assert "subject_definitions:" in result["data"]["prompt"]["text"]
+
+
 def test_busy_property_reflects_active_request(tmp_path: Path) -> None:
     service, _ = _service(tmp_path, [])
     assert service.busy is False

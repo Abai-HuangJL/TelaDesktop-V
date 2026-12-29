@@ -150,8 +150,10 @@ def lint_prompt(text: str, duration_s: float, labels: list[str] | None = None) -
         chunks = [body]
     word_counts = [_words(chunk) for chunk in chunks]
     longest = max(word_counts) if word_counts else 0
-    if longest > 100:
-        issues.append(_issue("block", "D_LINT_WORDS", f"单镜正文过长（{longest} 词 > 100）"))
+    if longest > 160:
+        issues.append(_issue("block", "D_LINT_WORDS", f"单镜正文严重超长（{longest} 词 > 160）"))
+    elif longest > 100:
+        issues.append(_issue("warn", "D_LINT_WORDS", f"单镜正文偏长（{longest} 词 > 100；建议 ≤80）"))
     elif longest > 70:
         issues.append(_issue("warn", "D_LINT_WORDS", f"单镜正文偏长（{longest} 词 > 70）"))
     lowered = body.lower()

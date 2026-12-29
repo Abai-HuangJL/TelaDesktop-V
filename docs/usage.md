@@ -146,7 +146,9 @@ Hugging Face 缓存回退查找，但仍建议把固定名文件放在主模型�
   切分镜走 SSE 流式（`stage="shots"`），关闭思考时本地同样按预算 0 发送；模型若在 `subjectIds` /
   `anchorIds` / 台词 `speaker` 中用了资产名称，会自动映射回对应资产 `id`，避免因名称与 id 混用反复失败。
 - **提示词**：每段一次 LLM 调用产出 Ref2VA 六段式（复用 `prompt_h3`，正文强制英文），
-  `prompt.defects` 为空且整片机检 `fails == 0` 才能确认。
+  `prompt.defects` 为空且整片机检 `fails == 0` 才能确认。`retention_analysis` 按 H3 的
+  `<Subject N> (image)` 校验；单镜正文 >100 词为警告、>160 词才阻断。编译修复轮次基于原始
+  消息重试且不追加坏答案；若修复轮次空答，会保留最佳首稿，不再把已有可用提示词一起丢掉。
 - **渲染**：默认 `0.5 MP` + SelfLift ×2（可改、可关闭 SelfLift），逐段 `ref2va-multi`（refs 按槽位
   全挂、`audio=generate`），截帧保留内嵌音轨，`concat_shots(keep_audio=True)` 合成带音轨成片。
   单段重跑 / 停止 / 重置渲染 / 重新合成。
