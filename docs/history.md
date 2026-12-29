@@ -141,7 +141,7 @@
 > 发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希；`dist\` 仅留安装包（免安装目录已按脚本移除）。
 > `build.ps1` / `installer\installer.nsi` 的 UTF-8 BOM 复核仍在（`EF BB BF`）。**未发布** GitHub Release。
 >
-> **构建记录（2026-12-29，`0.21.0`，阶段确认自动前进后重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0` 完整流水线通过（前端、PyInstaller 47.7 MB、冒烟、NSIS）；冒烟健康检查通过（引擎未激活 / installable，RTX 5090 / 驱动 621.47）。产物：`dist\TelaDesktop-Setup-0.21.0.exe` **24,434,287 B**，SHA256 `E9CCFB4A0DD5134B8A1E4B6968C5F2D871643DB089DBCC9246654C6BA84E4ABC`，FileVersion/ProductVersion `0.21.0`；发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希。
+> **构建记录（2026-12-29，`0.21.0`，分镜阶段流式与名称映射后重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0` 完整流水线通过（前端、PyInstaller 47.7 MB、冒烟、NSIS）；冒烟健康检查通过（引擎未激活 / installable，RTX 5090 / 驱动 621.47）。产物：`dist\TelaDesktop-Setup-0.21.0.exe` **24,428,468 B**，SHA256 `D1544C3FDF341ACBE65CA5945DBB82AA21B507DAFFE621633DC55A9814E51D15`，FileVersion/ProductVersion `0.21.0`；发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希。
 >
 > **UI/UX 优化与大纲流式（2026-12-28，同版本）**：按 `ui-ux-pro-max` 做了一轮导演台视觉 / 交互重构：
 > 创建页入口改为 100% 等宽分段选项卡（`role=tablist`）；「一句话创意」升级为多行 `textarea`；
@@ -239,6 +239,12 @@
 > ⑩ 阶段确认自动前进：`confirm()` 成功后按 `g0 → outline → script → assets → shots → compile → render`
 > 映射切换到下一阶段（确认锁卡 / 确认并继续 / 确认提示词均适用）；确认失败时停留在当前阶段。
 > 预览验证：大纲页点「确认并继续」后当前阶段切换为「剧本」。
+> ⑪ 分镜阶段修复：首轮分镜输出实际完整（4 段），但模型把台词的 `speaker` 写成资产名称
+> （「老人」「小孩」），校验按 id 比对报 `DIRECTOR_SHOT_SPEAKER_UNKNOWN`，随后进入修复；
+> 追加坏答案的第二轮输出达到 16,384 tokens 并空答，阶段失败。现在 `subjectIds` / `anchorIds` /
+> `speaker` 同时接受资产 `id` 与名称，名称会映射回 id；`shots` 接入 `director.stream` 流式输出
+> （正在切分镜 / 分镜已切分 / 分镜切分失败）并接入关闭思考的预算 0 与取消令牌。真机复测：
+> `attempts=1`、4 段、`defects=[]`、`reasoning_events=0`。全量 **1683 passed**（新增分镜名称映射测试）。
 
 ## 0.20.0 图像 / 视频超分（2026-12-27）
 

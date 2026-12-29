@@ -433,6 +433,11 @@ def _normalize_shots_stage(raw: Any, project: dict[str, Any]) -> tuple[dict[str,
     source = data.get("shots") if isinstance(data.get("shots"), list) else []
     items = [i for i in ((project.get("assets") or {}).get("items") or []) if isinstance(i, dict)]
     asset_ids = {str(item.get("id")) for item in items}
+    asset_names = {
+        str(item.get("name") or "").strip(): str(item.get("id"))
+        for item in items
+        if str(item.get("id") or "") and str(item.get("name") or "").strip()
+    }
     anchor_ids = {str(item.get("id")) for item in items if str(item.get("role") or "") == "frame"}
     defects: list[dict[str, Any]] = []
     warnings: list[dict[str, Any]] = []
@@ -441,7 +446,7 @@ def _normalize_shots_stage(raw: Any, project: dict[str, Any]) -> tuple[dict[str,
         if not isinstance(item, dict):
             defects.append({"code": "DIRECTOR_SHOT_INVALID", "message": f"第 {index} 段不是对象", "field": "shots"})
             continue
-        shot = _normalize_shot(item, index, asset_ids, anchor_ids, defects)
+        shot = _normalize_shot(item, index, asset_ids, anchor_ids, asset_names, defects)
         if shot is not None:
             shots.append(shot)
     if not shots:
@@ -454,6 +459,7 @@ def _normalize_shot(
     default_index: int,
     asset_ids: set[str],
     anchor_ids: set[str],
+    asset_names: dict[str, str],
     defects: list[dict[str, Any]],
 ) -> dict[str, Any] | None:
     try:
@@ -463,11 +469,19 @@ def _normalize_shot(
         return None
     if not 4.0 <= duration <= 15.0:
         defects.append({"code": "DIRECTOR_SHOT_DURATION", "message": f"第 {default_index} 段时长 {duration}s 不在 4–15 s", "field": "durationS"})
-    subjects = [str(x) for x in (item.get("subjectIds") or []) if str(x).strip()]
+    subjects = [
+        asset_names.get(str(x).strip(), str(x))
+        for x in (item.get("subjectIds") or [])
+        if str(x).strip()
+    ]
     for subject in subjects:
         if subject not in asset_ids:
             defects.append({"code": "DIRECTOR_SHOT_SUBJECT_UNKNOWN", "message": f"第 {default_index} 段引用了不存在的资产：{subject}", "field": "subjectIds"})
-    anchors = [str(x) for x in (item.get("anchorIds") or []) if str(x).strip()]
+    anchors = [
+        asset_names.get(str(x).strip(), str(x))
+        for x in (item.get("anchorIds") or [])
+        if str(x).strip()
+    ]
     if len(anchors) > 2:
         defects.append({"code": "DIRECTOR_SHOT_ANCHOR_LIMIT", "message": f"第 {default_index} 段帧锚最多 2 张", "field": "anchorIds"})
     for anchor in anchors:
@@ -489,7 +503,8 @@ def _normalize_shot(
         for line in raw_cut.get("dialogue") or []:
             if not isinstance(line, dict):
                 continue
-            speaker = str(line.get("speaker") or "")
+            speaker = str(line.get("speaker") or "").strip()
+            speaker = asset_names.get(speaker, speaker)
             if speaker and speaker not in asset_ids:
                 defects.append({"code": "DIRECTOR_SHOT_SPEAKER_UNKNOWN", "message": f"第 {default_index} 段台词说话人未知：{speaker}", "field": "dialogue"})
             dialogue.append({"speaker": speaker, "text": str(line.get("text") or "")})

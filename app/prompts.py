@@ -379,8 +379,8 @@ class PromptService:
         self._active_id = request_id
         self._cancel = threading.Event()
         started = time.perf_counter()
-        streaming = stage in {"outline", "script", "assets"}
-        stage_noun = {"outline": "大纲", "script": "剧本", "assets": "资产"}.get(stage, stage)
+        streaming = stage in {"outline", "script", "assets", "shots"}
+        stage_noun = {"outline": "大纲", "script": "剧本", "assets": "资产", "shots": "分镜"}.get(stage, stage)
         thinking_level = normalize_thinking_level(payload.get("thinking"))
         if streaming:
             self._director_stream(
@@ -559,8 +559,8 @@ class PromptService:
 
         base_messages = director_prompt.build_stage_messages(stage, payload)
         messages = base_messages
-        streaming = stage in {"outline", "script", "assets"}
-        stage_noun = {"outline": "大纲", "script": "剧本", "assets": "资产"}.get(stage, stage)
+        streaming = stage in {"outline", "script", "assets", "shots"}
+        stage_noun = {"outline": "大纲", "script": "剧本", "assets": "资产", "shots": "分镜"}.get(stage, stage)
         best: tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], ChatResult] | None = None
         defects: list[dict[str, Any]] = []
         attempts = 0
@@ -610,7 +610,7 @@ class PromptService:
                 detail = str(getattr(exc, "detail", "") or "")
                 if (
                     attempt < 2
-                    and stage in {"outline", "script", "assets"}
+                    and stage in {"outline", "script", "assets", "shots"}
                     and "finish_reason=length" in detail
                 ):
                     messages = [
@@ -642,7 +642,7 @@ class PromptService:
                 best = (data, defects, warnings, result)
             if data is not None and not defects:
                 break
-            if data is None and attempt < 2 and stage in {"outline", "script", "assets"}:
+            if data is None and attempt < 2 and stage in {"outline", "script", "assets", "shots"}:
                 reason = "length" if result.finish_reason == "length" else ""
                 messages = [
                     *base_messages,

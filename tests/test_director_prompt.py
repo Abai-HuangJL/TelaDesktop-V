@@ -222,6 +222,41 @@ def test_parse_shots_validates_duration_cuts_and_subject_ids() -> None:
     assert "DIRECTOR_SHOT_FIRST_AT_ZERO" in codes
 
 
+def test_parse_shots_maps_asset_names_to_ids_for_subjects_and_speakers() -> None:
+    project = _project()
+    project["assets"]["items"][0]["name"] = "Hero"
+    content = json.dumps(
+        {
+            "shots": [
+                {
+                    "index": 1,
+                    "title": "Shot",
+                    "durationS": 8,
+                    "subjectIds": ["Hero"],
+                    "anchorIds": [],
+                    "cuts": [
+                        {
+                            "n": 1,
+                            "at": 0,
+                            "framing": "medium",
+                            "angle": "side-45",
+                            "camera": "static",
+                            "action": "He speaks.",
+                            "dialogue": [{"speaker": "Hero", "text": "hello"}],
+                        }
+                    ],
+                    "ambient": "wind",
+                    "music": "N/A",
+                }
+            ]
+        }
+    )
+    data, defects, _warnings = director_prompt.parse_stage("shots", content, {"project": project})
+    assert defects == []
+    assert data["shots"][0]["subjectIds"] == ["a1"]
+    assert data["shots"][0]["cuts"][0]["dialogue"][0]["speaker"] == "a1"
+
+
 def test_compile_plan_labels_follow_slots_and_brief_has_no_field_names() -> None:
     project = _project()
     shot = {

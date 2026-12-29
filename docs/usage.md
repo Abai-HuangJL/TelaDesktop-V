@@ -143,6 +143,8 @@ Hugging Face 缓存回退查找，但仍建议把固定名文件放在主模型�
   `textOnly`（但 prompt 为空、slot 为空或 usage 标为文字档）时也会自动按文字档推断。
 - **分镜**：LLM 切 4–15 s 的分镜段（镜行 / 台词 / 环境声 / 音乐），每段 `subjectIds` / `anchorIds`
   引用资产 `id`；`space` 为空时拒绝切分镜（`DIRECTOR_SPACE_REQUIRED`）。分镜阶段不写 `<Picture N>`。
+  切分镜走 SSE 流式（`stage="shots"`），关闭思考时本地同样按预算 0 发送；模型若在 `subjectIds` /
+  `anchorIds` / 台词 `speaker` 中用了资产名称，会自动映射回对应资产 `id`，避免因名称与 id 混用反复失败。
 - **提示词**：每段一次 LLM 调用产出 Ref2VA 六段式（复用 `prompt_h3`，正文强制英文），
   `prompt.defects` 为空且整片机检 `fails == 0` 才能确认。
 - **渲染**：默认 `0.5 MP` + SelfLift ×2（可改、可关闭 SelfLift），逐段 `ref2va-multi`（refs 按槽位

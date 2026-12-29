@@ -268,6 +268,16 @@ export function DirectorPage({
       },
     });
   };
+  const generateShots = () => {
+    useDirectorStream.getState().begin(projectId, "shots", thinkingLevel);
+    act.mutate(() => api.directorStage(projectId, "shots/split", { thinking: thinkingLevel }), {
+      onSuccess: () => useDirectorStream.getState().finish(),
+      onError: (error) => {
+        if (isCancelled(error)) useDirectorStream.getState().reset();
+        else useDirectorStream.getState().finish(errorText(error));
+      },
+    });
+  };
   const streamShowsReasoning = (stream.thinkingLevel || thinkingLevel) !== "off";
   let modelService: {
     kind: "local" | "cloud" | "off";
@@ -306,34 +316,56 @@ export function DirectorPage({
     }
   }
 
-  const streamNoun = stage === "assets" ? "资产" : stage === "script" ? "剧本" : "大纲";
+  const streamNoun =
+    stage === "shots" ? "分镜" : stage === "assets" ? "资产" : stage === "script" ? "剧本" : "大纲";
   const pendingAssetCount = project.assets.items.filter(
     (item) => Boolean(item.slot) && !item.textOnly && ["pending", "failed"].includes(item.status),
   ).length;
   const scriptCheckStreaming = stage === "script" && project.entry === "script";
   const assetStreaming = stage === "assets";
+  const shotsStreaming = stage === "shots";
   const streamRunningLabel = scriptCheckStreaming
     ? "正在体检剧本"
     : assetStreaming
       ? "正在抽取资产"
-      : `正在生成${streamNoun}`;
+      : shotsStreaming
+        ? "正在切分镜"
+        : `正在生成${streamNoun}`;
   const streamDoneLabel = scriptCheckStreaming
     ? "剧本体检完成"
     : assetStreaming
       ? "资产已抽取"
-      : `${streamNoun}已生成`;
+      : shotsStreaming
+        ? "分镜已切分"
+        : `${streamNoun}已生成`;
   const streamFailedLabel = scriptCheckStreaming
     ? "剧本体检失败"
     : assetStreaming
       ? "资产抽取失败"
-      : `${streamNoun}生成失败`;
-  const streamIdleLabel = scriptCheckStreaming ? "剧本体检" : assetStreaming ? "资产抽取" : streamNoun;
-  const streamRetryLabel = scriptCheckStreaming ? "剧本体检" : assetStreaming ? "抽取资产" : `生成${streamNoun}`;
+      : shotsStreaming
+        ? "分镜切分失败"
+        : `${streamNoun}生成失败`;
+  const streamIdleLabel = scriptCheckStreaming
+    ? "剧本体检"
+    : assetStreaming
+      ? "资产抽取"
+      : shotsStreaming
+        ? "分镜切分"
+        : streamNoun;
+  const streamRetryLabel = scriptCheckStreaming
+    ? "剧本体检"
+    : assetStreaming
+      ? "抽取资产"
+      : shotsStreaming
+        ? "切分镜"
+        : `生成${streamNoun}`;
   const streamWaitingLabel = scriptCheckStreaming
     ? "等待模型输出体检 JSON…"
     : assetStreaming
       ? "等待模型输出资产 JSON…"
-      : `等待模型输出${streamNoun} JSON…`;
+      : shotsStreaming
+        ? "等待模型输出分镜 JSON…"
+        : `等待模型输出${streamNoun} JSON…`;
   const streamPanel =
     streamHere && stream.status !== "idle" ? (
       <section
@@ -896,6 +928,7 @@ export function DirectorPage({
         <Card>
           <CardBody>
             <h2>分镜段</h2>
+            {streamPanel}
             {project.shots.length === 0 ? (
               <EmptyState title="还没有分镜段" description="点击「切分镜」。" />
             ) : (
@@ -926,7 +959,7 @@ export function DirectorPage({
                 variant="primary"
                 loading={act.isPending}
                 disabled={!canStage("shots")}
-                onClick={() => call(() => api.directorStage(projectId, "shots/split", { thinking: thinkingLevel }))}
+                onClick={generateShots}
               >
                 切分镜
               </Button>
