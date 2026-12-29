@@ -141,7 +141,7 @@
 > 发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希；`dist\` 仅留安装包（免安装目录已按脚本移除）。
 > `build.ps1` / `installer\installer.nsi` 的 UTF-8 BOM 复核仍在（`EF BB BF`）。**未发布** GitHub Release。
 >
-> **构建记录（2026-12-29，`0.21.0`，渲染表单布局与成片预览后重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0` 完整流水线通过（前端、PyInstaller 47.7 MB、冒烟、NSIS）；冒烟健康检查通过（引擎未激活 / installable，RTX 5090 / 驱动 621.47）。产物：`dist\TelaDesktop-Setup-0.21.0.exe` **24,431,073 B**，SHA256 `1D23BF908B78C11E98863BEB2D1DFBEE35296ACB79194E43AC77B24AC3348E3F`，FileVersion/ProductVersion `0.21.0`；发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希。
+> **构建记录（2026-12-29，`0.21.0`，render-settings 导入修复后重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0 -SkipWeb` 完整流水线通过（PyInstaller、冒烟、NSIS；前端未改沿用上次 bundle）；冒烟健康检查通过（引擎未激活 / installable，RTX 5090 / 驱动 621.47）。产物：`dist\TelaDesktop-Setup-0.21.0.exe` **24,443,386 B**，SHA256 `94E25A5269688F4B7879D4D1F3F9A1966A231EC2B9A3305209A2A6BD7FB70278`，FileVersion/ProductVersion `0.21.0`；发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希。
 >
 > **UI/UX 优化与大纲流式（2026-12-28，同版本）**：按 `ui-ux-pro-max` 做了一轮导演台视觉 / 交互重构：
 > 创建页入口改为 100% 等宽分段选项卡（`role=tablist`）；「一句话创意」升级为多行 `textarea`；
@@ -263,6 +263,9 @@
 > ⑮ 渲染阶段布局与结果预览：基础模型、分辨率等表单项改为撑满整行，渲染按钮组另起一行左对齐；
 > 成片存在时在渲染卡片内嵌 `<video>` 预览（沿用 `api.mediaUrl`，支持播放控件，按 `updatedAt` 刷新），
 > 同时保留下方成片路径与投喂包目录。
+> ⑯ 渲染参数切换修复：`director/render-settings` 路由调用 `normalize_render` 但 `app.server` 未导入该符号，
+> 导致切换基础模型、分辨率、关闭 SelfLift 时全部报 `name 'normalize_render' is not defined`。补齐从
+> `app.director` 导入，并新增回归测试 `test_director_render_settings_patch_normalizes`；全量 **1687 passed**。
 
 ## 0.20.0 图像 / 视频超分（2026-12-27）
 

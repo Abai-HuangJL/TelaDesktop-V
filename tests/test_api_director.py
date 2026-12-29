@@ -156,6 +156,30 @@ def test_director_project_crud(api) -> None:
     assert client.get(f"/api/director/projects/{project_id}").status_code == 404
 
 
+def test_director_render_settings_patch_normalizes(api) -> None:
+    client, _ctx, _tmp = api
+    created = client.post(
+        "/api/director/projects",
+        json={
+            "entry": "idea",
+            "title": "render settings",
+            "idea": "one line",
+            "g0": {"aspect": "9:16", "styleBase": "BASE_ANIME"},
+        },
+    )
+    assert created.status_code == 200, created.text
+    project_id = created.json()["project"]["id"]
+    response = client.patch(
+        f"/api/director/projects/{project_id}/render-settings",
+        json={"megapixels": 0.8, "selfLift": {"enabled": False}},
+    )
+    assert response.status_code == 200, response.text
+    render = response.json()["project"]["render"]
+    assert render["megapixels"] == 0.8
+    assert render["selfLift"]["enabled"] is False
+    assert render["checkpoint"] == ""
+
+
 def test_director_unknown_project_maps_to_404(api) -> None:
     client, _ctx, _tmp = api
     response = client.get("/api/director/projects/dr-missing")

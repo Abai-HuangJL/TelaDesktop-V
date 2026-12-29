@@ -86,7 +86,7 @@ from .mv import MvError, MvStore
 from .mv_prompt import MvPromptError, lyrics_have_timeline, validate_shot_prompt
 from .mvservice import MvService
 from . import director_lint
-from .director import DirectorError, DirectorStore, normalize_assets, normalize_g0, normalize_llm
+from .director import DirectorError, DirectorStore, normalize_assets, normalize_g0, normalize_llm, normalize_render
 from .directorservice import DirectorService
 from .modelfiles import (
     ModelFileError,
