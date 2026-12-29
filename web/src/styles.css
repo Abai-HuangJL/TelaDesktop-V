@@ -7140,11 +7140,6 @@ html[data-reduce-motion="true"] *::after {
   cursor: ew-resize;
 }
 
-.trim-action-row {
-  margin-top: 10px;
-  display: flex;
-}
-
 .trim-controls {
   display: flex;
   align-items: center;

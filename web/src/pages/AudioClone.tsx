@@ -587,20 +587,17 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
                   title="选择参考音色音频"
                   filters={[{ label: "音频", pattern: "*.wav;*.mp3;*.flac;*.m4a;*.aac;*.ogg;*.opus" }]}
                   hint="上传后会统一转为 16 kHz 单声道 WAV 再交给 audio.cpp。"
-                />
-                <MediaFilePreview path={referencePath} />
-                {referencePath.trim() && (
-                  <div className="trim-action-row">
+                  extraActions={
                     <Button
-                      variant="secondary"
-                      size="sm"
+                      variant="ghost"
                       icon={<Scissors size={14} />}
                       onClick={() => setTrimOpen(true)}
                     >
                       裁剪音频
                     </Button>
-                  </div>
-                )}
+                  }
+                />
+                <MediaFilePreview path={referencePath} />
               </label>
 
               <AudioTrimDialog
