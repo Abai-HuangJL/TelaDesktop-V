@@ -141,7 +141,7 @@
 > 发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希；`dist\` 仅留安装包（免安装目录已按脚本移除）。
 > `build.ps1` / `installer\installer.nsi` 的 UTF-8 BOM 复核仍在（`EF BB BF`）。**未发布** GitHub Release。
 >
-> **构建记录（2026-12-29，`0.21.0`，资产阶段优化最终重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0 -SkipWeb` 完整流水线通过（PyInstaller 47.7 MB、冒烟、NSIS；前端未改沿用上次 bundle）；冒烟健康检查通过（引擎未激活 / installable，RTX 5090 / 驱动 621.47）。产物：`dist\TelaDesktop-Setup-0.21.0.exe` **24,428,410 B**，SHA256 `E1D310E47D4FE9549B1618169EFC8F776F3FC80656941A78EB2CB8AC09024E5E`，FileVersion/ProductVersion `0.21.0`；发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希。
+> **构建记录（2026-12-29，`0.21.0`，资产大图预览与文字档推断后重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0` 完整流水线通过（前端、PyInstaller 47.7 MB、冒烟、NSIS）；冒烟健康检查通过（引擎未激活 / installable，RTX 5090 / 驱动 621.47）。产物：`dist\TelaDesktop-Setup-0.21.0.exe` **24,426,822 B**，SHA256 `45F0330D60C3D8FEF47943E0545589A0721D523A71A9C3BC4B8C962364155AD5`，FileVersion/ProductVersion `0.21.0`；发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希。
 >
 > **UI/UX 优化与大纲流式（2026-12-28，同版本）**：按 `ui-ux-pro-max` 做了一轮导演台视觉 / 交互重构：
 > 创建页入口改为 100% 等宽分段选项卡（`role=tablist`）；「一句话创意」升级为多行 `textarea`；
@@ -234,6 +234,8 @@
 > 位于「生成全部图」后），出图提示词改多行 textarea；`start_assets` 在用户新一次「生成全部图」时会把
 > `failed` 图槽重新置为 pending 再跑一次（同一轮内失败仍不循环重试）。全量 **1682 passed**（新增文字档
 > normalize / parse、漏写 `textOnly` 推断、单图生成、资产流式、失败资产重新发起等 6 条回归测试）。
+> ⑨ 资产预览：资产表已出图缩略图改为可点击按钮，打开全屏居中的大图预览（遮罩关闭、Esc、右上角关闭，
+> 底部显示角色与名称）；复用 Radix Dialog，新增 `ImageLightbox` 与 `.lightbox-*` / `.asset-thumb-btn` 样式。
 
 ## 0.20.0 图像 / 视频超分（2026-12-27）
 

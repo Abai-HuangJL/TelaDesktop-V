@@ -4568,6 +4568,92 @@ button.checklist-item:focus-visible {
   flex: none;
 }
 
+.lightbox-overlay {
+  z-index: 70;
+  background: rgba(3, 6, 12, 0.88);
+  backdrop-filter: blur(8px);
+}
+
+.lightbox-content {
+  position: fixed;
+  inset: 0;
+  z-index: 71;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 56px 72px;
+  outline: none;
+  pointer-events: none;
+}
+
+.lightbox-image {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 10px;
+  background: #000;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.65);
+  pointer-events: auto;
+}
+
+.lightbox-caption {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  max-width: min(80vw, 720px);
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(8, 12, 20, 0.78);
+  color: #fff;
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.lightbox-close {
+  position: fixed;
+  top: 18px;
+  right: 22px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 50%;
+  background: rgba(8, 12, 20, 0.76);
+  color: #fff;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.lightbox-close:hover {
+  background: rgba(24, 32, 48, 0.92);
+}
+
+.asset-thumb-btn {
+  display: inline-flex;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--surface-1);
+  cursor: zoom-in;
+}
+
+.asset-thumb-btn:hover,
+.asset-thumb-btn:focus-visible {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-dim);
+  outline: none;
+}
+
 /* ------------------------------------------------------------------ */
 /* tooltip / kbd / pre                                                 */
 /* ------------------------------------------------------------------ */

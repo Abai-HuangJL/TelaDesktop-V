@@ -11,6 +11,7 @@ import {
   CardBody,
   EmptyState,
   Field,
+  ImageLightbox,
   Input,
   InlineAlert,
   Modal,
@@ -142,6 +143,7 @@ export function DirectorPage({
   });
 
   const [anchorOpen, setAnchorOpen] = useState(false);
+  const [previewAsset, setPreviewAsset] = useState<DirectorAsset | null>(null);
   const [anchorName, setAnchorName] = useState("");
   const [anchorPrompt, setAnchorPrompt] = useState("");
   const [edit, setEdit] = useState<Record<string, { seed: string; prompt: string }>>({});
@@ -744,11 +746,19 @@ export function DirectorPage({
                       </td>
                       <td>
                         {item.image.path ? (
-                          <img
-                            src={api.mediaUrl(item.image.path)}
-                            alt={item.name}
-                            style={{ width: 72, height: 72, objectFit: "cover" }}
-                          />
+                          <button
+                            type="button"
+                            className="asset-thumb-btn"
+                            onClick={() => setPreviewAsset(item)}
+                            aria-label={`查看大图：${item.name}`}
+                            title="点击查看大图"
+                          >
+                            <img
+                              src={api.mediaUrl(item.image.path)}
+                              alt={item.name}
+                              style={{ width: 72, height: 72, objectFit: "cover" }}
+                            />
+                          </button>
                         ) : (
                           <span className="muted small">—</span>
                         )}
@@ -855,6 +865,17 @@ export function DirectorPage({
           />
         </Field>
       </Modal>
+
+      <ImageLightbox
+        open={previewAsset !== null}
+        onOpenChange={(open) => {
+          if (!open) setPreviewAsset(null);
+        }}
+        src={previewAsset ? api.mediaUrl(previewAsset.image.path) : ""}
+        alt={previewAsset?.name || ""}
+        title="资产预览"
+        caption={previewAsset ? `${ROLE_LABEL[previewAsset.role] || previewAsset.role} · ${previewAsset.name}` : ""}
+      />
 
       {stage === "shots" && (
         <Card>
