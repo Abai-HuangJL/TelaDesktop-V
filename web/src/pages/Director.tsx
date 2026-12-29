@@ -1050,34 +1050,36 @@ export function DirectorPage({
         <Card>
           <CardBody>
             <h2>渲染</h2>
-            <RenderSettings
-              project={project}
-              options={options}
-              onSave={(patch) => call(() => api.directorRenderSettings(projectId, patch))}
-            />
-            <div className="row gap-2">
-              <Button
-                variant="primary"
-                icon={<Play size={14} />}
-                loading={act.isPending}
-                disabled={running || stages.compile !== "confirmed"}
-                onClick={() => call(() => api.directorRender(projectId))}
-              >
-                开始生成
-              </Button>
-              <Button icon={<Square size={14} />} disabled={!running} onClick={() => call(() => api.directorStop(projectId))}>
-                停止
-              </Button>
-              <Button icon={<RefreshCw size={14} />} onClick={() => call(() => api.directorRegenerate(projectId, 0))}>
-                重跑首段
-              </Button>
-              <Button onClick={() => call(() => api.directorMerge(projectId))}>重新合成</Button>
-              <Button variant="ghost" onClick={() => call(() => api.directorResetRender(projectId))}>
-                重置渲染
-              </Button>
-              <Button icon={<FileDown size={14} />} onClick={() => call(() => api.directorExportFeed(projectId))}>
-                导出投喂包
-              </Button>
+            <div className="render-settings-row">
+              <RenderSettings
+                project={project}
+                options={options}
+                onSave={(patch) => call(() => api.directorRenderSettings(projectId, patch))}
+              />
+              <div className="render-settings-actions">
+                <Button
+                  variant="primary"
+                  icon={<Play size={14} />}
+                  loading={act.isPending}
+                  disabled={running || stages.compile !== "confirmed"}
+                  onClick={() => call(() => api.directorRender(projectId))}
+                >
+                  开始生成
+                </Button>
+                <Button icon={<Square size={14} />} disabled={!running} onClick={() => call(() => api.directorStop(projectId))}>
+                  停止
+                </Button>
+                <Button icon={<RefreshCw size={14} />} onClick={() => call(() => api.directorRegenerate(projectId, 0))}>
+                  重跑首段
+                </Button>
+                <Button onClick={() => call(() => api.directorMerge(projectId))}>重新合成</Button>
+                <Button variant="ghost" onClick={() => call(() => api.directorResetRender(projectId))}>
+                  重置渲染
+                </Button>
+                <Button icon={<FileDown size={14} />} onClick={() => call(() => api.directorExportFeed(projectId))}>
+                  导出投喂包
+                </Button>
+              </div>
             </div>
             {project.final.path && <p className="mono small">成片：{project.final.path}</p>}
             {project.feed.dir && <p className="mono small">投喂包：{project.feed.dir}</p>}
@@ -1114,33 +1116,33 @@ function RenderSettings({
     (item) => item.aspect === project.g0.aspect && Math.abs(item.megapixels - project.render.megapixels) < 1e-6,
   );
   return (
-    <>
-      <div className="row gap-2">
-        <Field label="分辨率">
-          <Select
-            value={String(project.render.megapixels)}
-            onChange={(event) => onSave({ megapixels: Number(event.target.value) })}
-          >
-            {[0.3, 0.4, 0.5, 0.6, 0.8, 1.0].map((value) => (
-              <option key={value} value={value}>
-                {value} MP
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Switch
-          checked={project.render.selfLift.enabled}
-          onCheckedChange={(value) => onSave({ selfLift: { ...project.render.selfLift, enabled: value } })}
-          label="SelfLift ×2"
-        />
-        <span className="muted small">
-          {dims
-            ? project.render.selfLift.enabled
-              ? `${dims.width2x}×${dims.height2x}`
-              : `${dims.width}×${dims.height}`
-            : ""}
-        </span>
-      </div>
-    </>
+    <div className="render-settings-main">
+      <label className="render-resolution">
+        <span className="field-label">分辨率</span>
+        <Select
+          aria-label="分辨率"
+          value={String(project.render.megapixels)}
+          onChange={(event) => onSave({ megapixels: Number(event.target.value) })}
+        >
+          {[0.3, 0.4, 0.5, 0.6, 0.8, 1.0].map((value) => (
+            <option key={value} value={value}>
+              {value} MP
+            </option>
+          ))}
+        </Select>
+      </label>
+      <Switch
+        checked={project.render.selfLift.enabled}
+        onCheckedChange={(value) => onSave({ selfLift: { ...project.render.selfLift, enabled: value } })}
+        label="SelfLift ×2"
+      />
+      <span className="muted small">
+        {dims
+          ? project.render.selfLift.enabled
+            ? `${dims.width2x}×${dims.height2x}`
+            : `${dims.width}×${dims.height}`
+          : ""}
+      </span>
+    </div>
   );
 }

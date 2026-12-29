@@ -141,7 +141,7 @@
 > 发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希；`dist\` 仅留安装包（免安装目录已按脚本移除）。
 > `build.ps1` / `installer\installer.nsi` 的 UTF-8 BOM 复核仍在（`EF BB BF`）。**未发布** GitHub Release。
 >
-> **构建记录（2026-12-29，`0.21.0`，H3 编译与保留度修复后重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0 -SkipWeb` 完整流水线通过（PyInstaller 47.7 MB、冒烟、NSIS；前端未改沿用上次 bundle）；冒烟健康检查通过（引擎未激活 / installable，RTX 5090 / 驱动 621.47）。产物：`dist\TelaDesktop-Setup-0.21.0.exe` **24,431,916 B**，SHA256 `ED0C61AC5D18F33338166347DE5278C3258EA4E91F75AD1824984FF2A2511329`，FileVersion/ProductVersion `0.21.0`；发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希。
+> **构建记录（2026-12-29，`0.21.0`，渲染阶段布局优化后重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0` 完整流水线通过（前端、PyInstaller 47.7 MB、冒烟、NSIS）；冒烟健康检查通过（引擎未激活 / installable，RTX 5090 / 驱动 621.47）。产物：`dist\TelaDesktop-Setup-0.21.0.exe` **24,429,443 B**，SHA256 `CAEF1ED578F4B6ED32ADBE8F5FA877D7CA75A71C264625264B5D057322852F4C`，FileVersion/ProductVersion `0.21.0`；发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希。
 >
 > **UI/UX 优化与大纲流式（2026-12-28，同版本）**：按 `ui-ux-pro-max` 做了一轮导演台视觉 / 交互重构：
 > 创建页入口改为 100% 等宽分段选项卡（`role=tablist`）；「一句话创意」升级为多行 `textarea`；
@@ -252,6 +252,9 @@
 > （不追加坏答案），修复轮次空答时保留最佳首稿而不是抛错。真机复测：首次编译即成功，
 > `defects=[]`、`warnings=[]`，单镜 127 词保留为警告。全量 **1686 passed**
 > （新增 retention Subject、长镜头警告、修复失败保留首稿 3 条测试）。
+> ⑬ 渲染阶段布局优化：分辨率标签与下拉改为同一行（`render-resolution`）；分辨率和
+> SelfLift / 输出尺寸放到左侧，渲染操作按钮组移到同一行右侧（`render-settings-row` /
+> `render-settings-actions`），窄屏可换行但按钮组始终右对齐。
 
 ## 0.20.0 图像 / 视频超分（2026-12-27）
 
