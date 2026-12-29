@@ -15,6 +15,7 @@ import {
   Input,
   InlineAlert,
   Modal,
+  Progress,
   Select,
   Spinner,
   Switch,
@@ -95,6 +96,26 @@ function shortModelName(value: string, max = 28) {
   return name.length > max ? `${name.slice(0, max - 1)}…` : name;
 }
 
+const SHOT_STATUS_LABEL: Record<string, string> = {
+  pending: "等待中",
+  queued: "排队中",
+  rendering: "渲染中",
+  succeeded: "已完成",
+  failed: "失败",
+  cancelled: "已取消",
+  interrupted: "已中断",
+};
+
+const SHOT_STATUS_TONE: Record<string, "success" | "info" | "danger" | "warn" | "neutral"> = {
+  pending: "neutral",
+  queued: "info",
+  rendering: "info",
+  succeeded: "success",
+  failed: "danger",
+  cancelled: "warn",
+  interrupted: "warn",
+};
+
 const LOCAL_STATE_LABEL: Record<string, string> = {
   stopped: "未启动",
   starting: "启动中",
@@ -137,6 +158,14 @@ export function DirectorPage({
     queryFn: () => api.minimalProfile("ref2va-multi", renderCheckpoint),
     enabled: stage === "render" && Boolean(projectQuery.data?.project),
     staleTime: 30_000,
+  });
+  const renderJobId =
+    projectQuery.data?.project?.shots?.find((shot) => shot.status === "rendering" && shot.jobId)?.jobId ?? "";
+  const renderJobQuery = useQuery({
+    queryKey: ["director-render-job", renderJobId],
+    queryFn: () => api.job(renderJobId),
+    enabled: stage === "render" && Boolean(renderJobId),
+    refetchInterval: renderJobId ? 1000 : false,
   });
   const llmStatusQuery = useQuery({
     queryKey: ["llm"],
@@ -267,6 +296,52 @@ export function DirectorPage({
     { label: "帧数", value: "导演帧网格：6 s=158 帧，8 s=192 帧" },
     { label: "seed / 元数据", value: "-1 / none" },
   ];
+  const renderShots = [...project.shots].sort((a, b) => a.index - b.index);
+  const renderTotal = renderShots.length;
+  const renderDone = renderShots.filter((shot) => shot.status === "succeeded").length;
+  const activeRenderShot = renderShots.find((shot) => shot.status === "rendering" || shot.status === "queued");
+  const renderJob = renderJobQuery.data?.job;
+  const activePct =
+    typeof renderJob?.progress?.pct === "number"
+      ? Math.max(0, Math.min(100, renderJob.progress.pct))
+      : null;
+  const overallPct = renderTotal
+    ? Math.min(100, ((renderDone + (activePct ?? 0) / 100) / renderTotal) * 100)
+    : 0;
+  const renderFailedShot = renderShots.find((shot) => shot.status === "failed");
+  const renderStopped = renderShots.some((shot) => shot.status === "cancelled" || shot.status === "interrupted");
+  const allShotsDone = renderTotal > 0 && renderDone === renderTotal;
+  const renderStatus = stages.render || "idle";
+  let renderState = "尚未开始";
+  let renderDetail = renderTotal ? `共 ${renderTotal} 段` : "";
+  if (renderStatus === "running") {
+    if (allShotsDone) {
+      renderState = "正在合成成片";
+      renderDetail = "各分镜已完成，正在拼接成片并保留音轨";
+    } else if (activeRenderShot) {
+      renderState = `正在渲染第 ${activeRenderShot.index} 段`;
+      renderDetail = `已完成 ${renderDone} / ${renderTotal} 段`;
+    } else {
+      renderState = "正在准备渲染";
+      renderDetail = `已完成 ${renderDone} / ${renderTotal} 段`;
+    }
+  } else if (renderStatus === "failed" || renderFailedShot) {
+    renderState = "渲染失败";
+    renderDetail = renderFailedShot?.error || "请查看分镜错误并重跑";
+  } else if (renderStopped && !allShotsDone) {
+    renderState = "渲染已停止";
+    renderDetail = `已完成 ${renderDone} / ${renderTotal} 段`;
+  } else if (allShotsDone) {
+    renderState = "渲染完成";
+    renderDetail = `共 ${renderTotal} 段`;
+  } else if (renderDone > 0) {
+    renderState = "已渲染部分片段";
+    renderDetail = `已完成 ${renderDone} / ${renderTotal} 段`;
+  }
+  const activeProgress =
+    activePct !== null && activeRenderShot
+      ? `第 ${activeRenderShot.index} 段 ${renderJob?.progress?.phase || "生成中"} ${activePct}%`
+      : "";
   const canStage = (name: StageKey) => stages[name] !== "running" && !running;
   const thinkingLevel: DirectorThinkingLevel = project.llm?.thinking ?? "off";
   const saveThinking = (value: DirectorThinkingLevel) => {
@@ -1179,6 +1254,35 @@ export function DirectorPage({
                   导出投喂包
                 </Button>
               </div>
+            </div>
+            <div className="render-progress" aria-live="polite">
+              <div className="render-progress-head">
+                <div className="render-progress-title">
+                  <strong>{renderState}</strong>
+                  <span className="muted small">{renderDetail}</span>
+                </div>
+                <span className="muted small">
+                  {renderDone} / {renderTotal} 段
+                  {activeProgress ? ` · ${activeProgress}` : ""}
+                </span>
+              </div>
+              <Progress
+                value={overallPct}
+                tone={renderStatus === "failed" ? "danger" : allShotsDone ? "success" : "accent"}
+              />
+              {renderShots.length > 0 && (
+                <div className="render-shot-list">
+                  {renderShots.map((shot) => (
+                    <div key={shot.index} className="render-shot-row">
+                      <span className="render-shot-index">第 {shot.index} 段</span>
+                      <Badge tone={SHOT_STATUS_TONE[shot.status] || "neutral"}>
+                        {SHOT_STATUS_LABEL[shot.status] || shot.status}
+                      </Badge>
+                      {shot.error && <span className="render-shot-error small">{shot.error}</span>}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
             {project.final.path && (
               <div className="render-preview">

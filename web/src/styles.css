@@ -10045,6 +10045,54 @@ html[data-reduce-motion="true"] *::after {
   min-width: 0;
 }
 
+.render-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.render-progress-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.render-progress-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.render-shot-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.render-shot-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.render-shot-index {
+  font-size: 11.5px;
+  color: var(--text-soft);
+}
+
+.render-shot-error {
+  color: var(--danger-text);
+}
+
 .render-preview-head {
   display: flex;
   align-items: baseline;
