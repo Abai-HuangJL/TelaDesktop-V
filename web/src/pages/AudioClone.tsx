@@ -1,11 +1,13 @@
 import { useMutation } from "@tanstack/react-query";
-import { AudioWaveform, Play, Sparkles, UserRound, Heart } from "lucide-react";
+import { AudioWaveform, Play, Scissors, Sparkles, UserRound, Heart } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../lib/api";
 import { useAudioStatus, useJob } from "../lib/queries";
 import { basename } from "../lib/format";
 import type { AudioModelStatus } from "../lib/types";
 import { PathPicker } from "../components/PathPicker";
+import { MediaFilePreview } from "../components/audio/MediaFilePreview";
+import { AudioTrimDialog } from "../components/audio/AudioTrimDialog";
 import { AudioJobPanel } from "../components/audio/AudioJobPanel";
 import { AudioStatusCard } from "../components/audio/AudioStatusCard";
 import {
@@ -94,6 +96,7 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
   const statusQuery = useAudioStatus();
   const status = statusQuery.data;
   const [referencePath, setReferencePath] = useState("");
+  const [trimOpen, setTrimOpen] = useState(false);
   const [referenceText, setReferenceText] = useState("");
   const [referenceTextAuto, setReferenceTextAuto] = useState(false);
   const [extractJobId, setExtractJobId] = useState<string | null>(null);
@@ -461,7 +464,27 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
                   filters={[{ label: "音频", pattern: "*.wav;*.mp3;*.flac;*.m4a;*.aac;*.ogg;*.opus" }]}
                   hint="上传后会统一转为 16 kHz 单声道 WAV 再交给 audio.cpp。"
                 />
+                <MediaFilePreview path={referencePath} />
+                {referencePath.trim() && (
+                  <div className="trim-action-row">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={<Scissors size={14} />}
+                      onClick={() => setTrimOpen(true)}
+                    >
+                      裁剪音频
+                    </Button>
+                  </div>
+                )}
               </label>
+
+              <AudioTrimDialog
+                open={trimOpen}
+                sourcePath={referencePath}
+                onClose={() => setTrimOpen(false)}
+                onTrimmed={changeReference}
+              />
 
               <div className="field">
                 <div className="field-head">

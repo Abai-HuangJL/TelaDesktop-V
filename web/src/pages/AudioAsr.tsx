@@ -1,10 +1,13 @@
 import { useMutation } from "@tanstack/react-query";
-import { FileAudio, Mic, Play } from "lucide-react";
+import { FileAudio, Mic, Play, Scissors } from "lucide-react";
 import { useState } from "react";
 import { api, ApiError } from "../lib/api";
 import { useAudioStatus } from "../lib/queries";
 import { basename } from "../lib/format";
 import { PathPicker } from "../components/PathPicker";
+import { MediaFilePreview, mediaKind } from "../components/audio/MediaFilePreview";
+import { AudioTrimDialog } from "../components/audio/AudioTrimDialog";
+import { VideoTrimDialog } from "../components/audio/VideoTrimDialog";
 import { AudioJobPanel } from "../components/audio/AudioJobPanel";
 import { AudioStatusCard } from "../components/audio/AudioStatusCard";
 import {
@@ -39,6 +42,8 @@ export function AudioAsrPage({ onNavigate }: { onNavigate: (hash: string) => voi
   const statusQuery = useAudioStatus();
   const status = statusQuery.data;
   const [sourcePath, setSourcePath] = useState("");
+  const [trimOpen, setTrimOpen] = useState(false);
+  const [videoTrimOpen, setVideoTrimOpen] = useState(false);
   const [language, setLanguage] = useState("auto");
   const [outputFormat, setOutputFormat] = useState<"text" | "srt">("text");
   const [jobId, setJobId] = useState<string | null>(null);
@@ -110,7 +115,45 @@ export function AudioAsrPage({ onNavigate }: { onNavigate: (hash: string) => voi
                   ]}
                   hint="支持常见音频格式与 mp4 / mov / mkv / webm 等视频格式。"
                 />
+                <MediaFilePreview path={sourcePath} />
+                {mediaKind(sourcePath) === "audio" && (
+                  <div className="trim-action-row">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={<Scissors size={14} />}
+                      onClick={() => setTrimOpen(true)}
+                    >
+                      裁剪音频
+                    </Button>
+                  </div>
+                )}
+                {mediaKind(sourcePath) === "video" && (
+                  <div className="trim-action-row">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={<Scissors size={14} />}
+                      onClick={() => setVideoTrimOpen(true)}
+                    >
+                      裁剪视频
+                    </Button>
+                  </div>
+                )}
               </label>
+
+              <AudioTrimDialog
+                open={trimOpen}
+                sourcePath={sourcePath}
+                onClose={() => setTrimOpen(false)}
+                onTrimmed={setSourcePath}
+              />
+              <VideoTrimDialog
+                open={videoTrimOpen}
+                sourcePath={sourcePath}
+                onClose={() => setVideoTrimOpen(false)}
+                onTrimmed={setSourcePath}
+              />
 
               <div className="audio-form-row">
                 <label className="field">

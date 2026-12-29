@@ -4,6 +4,8 @@ import type {
   AppUpdateEnvelope,
   AudioAsrRequest,
   AudioCloneRequest,
+  AudioTrimRequest,
+  AudioTrimResult,
   AudioStatusEnvelope,
   AssetProbe,
   AssetUnderstanding,
@@ -212,6 +214,8 @@ export const api = {
     request<{ job: Job }>("/api/audio/asr", { method: "POST", body: JSON.stringify(payload) }),
   audioClone: (payload: AudioCloneRequest) =>
     request<{ job: Job }>("/api/audio/clone", { method: "POST", body: JSON.stringify(payload) }),
+  audioTrim: (payload: AudioTrimRequest) =>
+    request<AudioTrimResult>("/api/audio/trim", { method: "POST", body: JSON.stringify(payload) }),
   audioFileUrl: (jobId: string, name: string) =>
     `/api/audio/jobs/${encodeURIComponent(jobId)}/files/${encodeURIComponent(name)}`,
   saveAudioFile: (jobId: string, name: string, path: string) =>
