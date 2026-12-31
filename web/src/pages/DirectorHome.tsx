@@ -4,7 +4,7 @@ import { Check, ChevronRight, Clapperboard, Lightbulb, ScrollText, Trash2 } from
 import { api, ApiError } from "../lib/api";
 import { directorHash } from "../lib/router";
 import type { DirectorProjectSummary } from "../lib/types";
-import { Badge, Button, EmptyState, Field, InlineAlert, Input, Spinner, usePageMeta } from "../components/ui";
+import { Badge, Button, ConfirmDialog, EmptyState, Field, InlineAlert, Input, Spinner, usePageMeta } from "../components/ui";
 import { toast } from "../stores/toasts";
 
 function errorText(error: unknown): string {
@@ -25,6 +25,7 @@ export function DirectorHome({ onNavigate }: { onNavigate: (hash: string) => voi
   const [title, setTitle] = useState("");
   const [idea, setIdea] = useState("");
   const [script, setScript] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<DirectorProjectSummary | null>(null);
   const queryClient = useQueryClient();
   const projects = useQuery({
     queryKey: ["director-projects"],
@@ -48,6 +49,7 @@ export function DirectorHome({ onNavigate }: { onNavigate: (hash: string) => voi
     mutationFn: (id: string) => api.directorDelete(id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["director-projects"] });
+      setDeleteTarget(null);
       toast.success("已删除导演项目");
     },
     onError: (error) => toast.error("删除失败", errorText(error)),
@@ -213,7 +215,7 @@ export function DirectorHome({ onNavigate }: { onNavigate: (hash: string) => voi
                     icon={<Trash2 size={14} />}
                     loading={remove.isPending && remove.variables === item.id}
                     aria-label={`删除 ${item.title}`}
-                    onClick={() => remove.mutate(item.id)}
+                    onClick={() => setDeleteTarget(item)}
                   >
                     删除
                   </Button>
@@ -223,6 +225,21 @@ export function DirectorHome({ onNavigate }: { onNavigate: (hash: string) => voi
           )}
         </div>
       </section>
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !remove.isPending) setDeleteTarget(null);
+        }}
+        title={`删除导演项目「${deleteTarget?.title || ""}」？`}
+        description="项目数据与输出目录（资产图、分镜成片、成片与投喂包等）会一并删除，无法恢复。"
+        confirmLabel="删除项目"
+        tone="danger"
+        loading={remove.isPending}
+        onConfirm={() => {
+          if (deleteTarget) remove.mutate(deleteTarget.id);
+        }}
+      />
     </div>
   );
 }
