@@ -31,7 +31,7 @@
 - 产物（2026-12-29，**`0.21.0`** 导演台；`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0` 完整流水线通过、冒烟健康检查通过；未内置引擎）：
   - `dist\TelaDesktop-Setup-0.21.0.exe` —— NSIS 安装包（24,439,104 字节，FileVersion/ProductVersion `0.21.0`，SHA256 `0132F2B3F697F83C48292E73F87DF76DAF4E5727C3F5A9A5F916F37ED0A508A4`）。
   - `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` —— 工作区外发布副本（SHA256 与本次构建相同）。
-  - **未发布 GitHub Release**（Release 说明未写）。
+  - **未发布 GitHub Release**（Release 说明见 `docs/release-0.21.0.md`）。
 
 - 产物（2026-12-30，**`0.20.1`** 音频工作台；`build.ps1 -Version 0.20.1` 完整流水线通过、冒烟 `version 0.20.1`；未内置引擎）：
   - `dist\TelaDesktop-Setup-0.20.1.exe` —— NSIS 安装包（24,175,500 字节，FileVersion/ProductVersion `0.20.1`，SHA256 `AB5CC93D36C48B9F402952555A12C9440B926B239C4B1E27D139CEAC4BECCE77`）。
