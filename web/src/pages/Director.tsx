@@ -83,6 +83,32 @@ const ROLE_LABEL: Record<string, string> = {
   frame: "帧锚",
 };
 
+// The bundled forest-laoli-h3 skill defines exactly these four style bases; the
+// labels spell out its wording (真人 / 3D·半写实 / 手绘 / 水墨) and the hint
+// records the shot-grammar consequence each base has.
+const STYLE_BASES = [
+  {
+    value: "BASE_LIVE",
+    label: "真人 / 写实",
+    hint: "电影级实拍质感；脸部特写可正面平视（不超过特写总数的 1/3）。",
+  },
+  {
+    value: "BASE_ANIME",
+    label: "3D / 半写实",
+    hint: "三维 / 半写实渲染；脸部特写默认禁用平视正面，须带角度（正面对峙须写明理由）。",
+  },
+  {
+    value: "BASE_2D",
+    label: "手绘 2D",
+    hint: "二维手绘动画风格；脸部特写以风格化为准，同场连用不超过 2 次。",
+  },
+  {
+    value: "BASE_INK",
+    label: "水墨",
+    hint: "水墨 / 国风笔触；规则同手绘 2D，脸部特写不是主力景别。",
+  },
+] as const;
+
 function errorText(error: unknown): string {
   if (error instanceof ApiError) return error.detail ? `${error.message}（${error.detail}）` : error.message;
   return error instanceof Error ? error.message : "操作失败";
@@ -799,16 +825,24 @@ export function DirectorPage({
                 ))}
               </Select>
             </Field>
-            <Field label="画风基底">
+            <Field
+              label="画风基底"
+              hint={
+                STYLE_BASES.find((item) => item.value === project.g0.styleBase)?.hint ||
+                "决定后续机位规则：真人 / 写实、3D / 半写实、手绘 2D、水墨。"
+              }
+            >
               <Select
+                aria-label="画风基底"
                 value={project.g0.styleBase}
                 onChange={(event) => saveG0({ g0: { ...project.g0, styleBase: event.target.value } })}
               >
                 <option value="">请选择</option>
-                <option value="BASE_LIVE">写实</option>
-                <option value="BASE_ANIME">动画</option>
-                <option value="BASE_2D">2D</option>
-                <option value="BASE_INK">水墨</option>
+                {STYLE_BASES.map((item) => (
+                  <option key={item.value} value={item.value}>
+                    {item.label}
+                  </option>
+                ))}
               </Select>
             </Field>
             <Field label="段缝">
