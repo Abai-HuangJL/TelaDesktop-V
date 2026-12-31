@@ -174,6 +174,36 @@ def test_compile_keeps_best_draft_when_repair_returns_nothing(tmp_path: Path) ->
     assert "subject_definitions:" in result["data"]["prompt"]["text"]
 
 
+def test_director_stage_disables_the_local_prompt_cache(tmp_path: Path) -> None:
+    settings = SettingsStore(tmp_path / "config" / "settings.json")
+    settings.update(
+        {
+            "promptAssistant": {
+                "provider": "local",
+                "local": {"ctxSize": 32768, "enableThinking": False},
+            }
+        }
+    )
+
+    class FakeLocal:
+        def __init__(self) -> None:
+            self.calls: list[dict] = []
+
+        def chat(self, messages, **kwargs) -> ChatResult:
+            self.calls.append(kwargs)
+            return ChatResult("ok", "m", "stop", 1, {})
+
+    local = FakeLocal()
+    service = PromptService(settings, _Secrets(), EventBus(), cloud=None, local=local, cache_dir=tmp_path / "cache")
+    service._director_stage_chat(
+        "local",
+        [{"role": "user", "content": "x"}],
+        {"promptAssistant": settings.section("promptAssistant")},
+        thinking_level="off",
+    )
+    assert local.calls[0]["prompt_cache"] is False
+
+
 def test_busy_property_reflects_active_request(tmp_path: Path) -> None:
     service, _ = _service(tmp_path, [])
     assert service.busy is False

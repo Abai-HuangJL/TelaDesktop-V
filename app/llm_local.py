@@ -323,6 +323,7 @@ class LlamaServer:
         enable_thinking: bool | None = None,
         on_delta: Any | None = None,
         reasoning_budget: int | None = None,
+        prompt_cache: bool | None = None,
     ) -> ChatResult:
         self.ensure_ready(timeout)
         with self._lock:
@@ -346,16 +347,34 @@ class LlamaServer:
         }
         if reasoning_budget is not None:
             body["reasoning_budget_tokens"] = max(0, int(reasoning_budget))
+        if prompt_cache is False:
+            # A reused prefix makes this model loop to the token limit with no
+            # content at all; callers that send long, shared system prompts
+            # (director stages) can opt out of prefix caching up front.
+            body["cache_prompt"] = False
         start = time.perf_counter()
         detail = ""
         # A reasoning model can spend the whole output budget in
         # ``reasoning_content`` and return an empty ``content``. Retry once with
         # thinking explicitly disabled before surfacing the opaque empty answer.
-        for attempt in range(2):
+        # llama-server can also spin to the token limit on a reused cached
+        # prefix and return nothing at all (finish_reason=length with empty
+        # content *and* reasoning); the same prompt with ``cache_prompt: false``
+        # recovers immediately, so add one cache-free attempt for that pattern.
+        attempts: list[tuple[bool, bool]] = []
+        if thinking:
+            attempts.append((True, False))
+        attempts.append((False, False))
+        empty_retry_added = False
+        index = 0
+        while index < len(attempts):
+            attempt_thinking, no_prompt_cache = attempts[index]
+            index += 1
             if cancel is not None and cancel.is_set():
                 raise LlmError("LLM_CANCELLED", "已取消生成")
             request_body = dict(body)
-            attempt_thinking = thinking if attempt == 0 else False
+            if no_prompt_cache:
+                request_body["cache_prompt"] = False
             request_body["chat_template_kwargs"] = {"enable_thinking": attempt_thinking}
             if not attempt_thinking:
                 # Newer llama-server also understands the OAI spelling; sending
@@ -403,16 +422,26 @@ class LlamaServer:
                 f"completion_tokens={usage['completionTokens']}, "
                 f"reasoning_chars={len(reasoning)}, "
                 f"content_chars={len(content) if isinstance(content, str) else 0}, "
-                f"retried_with_thinking_off={'yes' if attempt else 'no'}"
+                f"retried_with_thinking_off={'yes' if thinking and not attempt_thinking else 'no'}, "
+                f"retried_without_prompt_cache={'yes' if no_prompt_cache else 'no'}, "
+                f"retried_after_empty_limit={'yes' if empty_retry_added else 'no'}"
             )
-            # Retrying the same request with thinking already disabled cannot
-            # recover an empty answer; it just burns another few minutes on a
-            # looping local model. The stage-level retry replaces the command
-            # with a shorter one instead.
-            should_retry = attempt == 0 and thinking
-            if should_retry:
+            if finish_reason == "length" and not empty_retry_added:
+                # The model sometimes spins to the token limit without emitting a
+                # single visible token (no content, no reasoning); one fresh
+                # attempt usually produces a normal answer.  Also drop the prefix
+                # cache when it was in use, since a reused prefix is what most
+                # often triggers the spin.
+                empty_retry_added = True
                 log.warning(
-                    "local model returned empty content; retrying with thinking off (%s)",
+                    "local model produced only empty tokens at the limit; retrying once (%s)",
+                    detail,
+                )
+                attempts.append((False, True))
+                continue
+            if index < len(attempts):
+                log.warning(
+                    "local model returned empty content; trying the next request variant (%s)",
                     detail,
                 )
                 continue
@@ -473,7 +502,9 @@ class LlamaServer:
         on_delta: Any,
     ) -> dict[str, Any]:
         """Stream one chat completion and return a non-streaming-shaped reply."""
-        request_body = {**body, "stream": True}
+        # Ask llama-server for a final usage chunk; without it streamed responses
+        # carry no prompt/completion token counts and errors report 0/0.
+        request_body = {**body, "stream": True, "stream_options": {"include_usage": True}}
         try:
             with netutil.local_http_client(timeout=timeout) as client:
                 with client.stream(

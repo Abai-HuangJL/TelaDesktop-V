@@ -541,6 +541,10 @@ class PromptService:
             on_delta=on_delta,
             enable_thinking=level != "off",
             reasoning_budget=budget,
+            # Director stages share a long system prompt between requests; a
+            # reused llama-server prefix cache makes the local model loop to the
+            # token limit with empty content.  Skip the cache for these calls.
+            prompt_cache=False,
         )
 
     def _run_director_json(
@@ -1592,6 +1596,7 @@ class PromptService:
         enable_thinking: bool | None = None,
         reasoning_effort: str | None = None,
         reasoning_budget: int | None = None,
+        prompt_cache: bool | None = None,
     ) -> ChatResult:
         cloud = config.get("cloud") or {}
         local = config.get("local") or {}
@@ -1619,6 +1624,7 @@ class PromptService:
             on_delta=on_delta,
             enable_thinking=enable_thinking,
             reasoning_budget=reasoning_budget,
+            prompt_cache=prompt_cache,
         )
 
     def _local_max_tokens(

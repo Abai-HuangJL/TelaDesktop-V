@@ -420,6 +420,7 @@ def test_chat_empty_error_reports_finish_reason_and_usage(
         [
             _chat_payload("", finish="length", reasoning="x"),
             _chat_payload("", finish="length", reasoning="y"),
+            _chat_payload("", finish="length", reasoning="z"),
         ],
         bodies,
     )
@@ -433,11 +434,46 @@ def test_chat_empty_error_reports_finish_reason_and_usage(
     assert "completion_tokens=16384" in excinfo.value.detail
     assert "reasoning_chars=1" in excinfo.value.detail
     assert "retried_with_thinking_off=yes" in excinfo.value.detail
+    assert len(bodies) == 3
+    assert bodies[2].get("cache_prompt") is False
 
 
-def test_chat_empty_with_thinking_off_does_not_retry(tmp_path: Path, monkeypatch) -> None:
+def test_chat_empty_with_thinking_off_retries_without_prompt_cache(
+    tmp_path: Path, monkeypatch
+) -> None:
     bodies: list[dict] = []
-    fake = FakeClient([_chat_payload("", finish="length", reasoning="")], bodies)
+    fake = FakeClient(
+        [
+            _chat_payload("", finish="length", reasoning=""),
+            _chat_payload("recovered prompt", finish="stop", completion=20),
+        ],
+        bodies,
+    )
+    monkeypatch.setattr(httpx, "Client", lambda **_kwargs: fake)
+    result = _local_server(tmp_path, thinking=False).chat(
+        [{"role": "user", "content": "make a prompt"}],
+        max_tokens=16384,
+        enable_thinking=False,
+        reasoning_budget=0,
+    )
+    assert result.content == "recovered prompt"
+    assert len(bodies) == 2
+    assert bodies[0].get("cache_prompt") is None
+    assert bodies[1].get("cache_prompt") is False
+    assert bodies[1]["chat_template_kwargs"] == {"enable_thinking": False}
+
+
+def test_chat_empty_with_thinking_off_reports_cache_retry_when_still_empty(
+    tmp_path: Path, monkeypatch
+) -> None:
+    bodies: list[dict] = []
+    fake = FakeClient(
+        [
+            _chat_payload("", finish="length", reasoning=""),
+            _chat_payload("", finish="length", reasoning=""),
+        ],
+        bodies,
+    )
     monkeypatch.setattr(httpx, "Client", lambda **_kwargs: fake)
     with pytest.raises(LlmError) as excinfo:
         _local_server(tmp_path, thinking=False).chat(
@@ -446,8 +482,84 @@ def test_chat_empty_with_thinking_off_does_not_retry(tmp_path: Path, monkeypatch
             enable_thinking=False,
             reasoning_budget=0,
         )
-    assert len(bodies) == 1
+    assert len(bodies) == 2
     assert "retried_with_thinking_off=no" in excinfo.value.detail
+    assert "retried_without_prompt_cache=yes" in excinfo.value.detail
+
+
+def test_chat_can_disable_prompt_cache_up_front(tmp_path: Path, monkeypatch) -> None:
+    bodies: list[dict] = []
+    fake = FakeClient([_chat_payload("ok", finish="stop", completion=8)], bodies)
+    monkeypatch.setattr(httpx, "Client", lambda **_kwargs: fake)
+    result = _local_server(tmp_path, thinking=False).chat(
+        [{"role": "user", "content": "make a prompt"}],
+        max_tokens=8192,
+        enable_thinking=False,
+        prompt_cache=False,
+    )
+    assert result.content == "ok"
+    assert bodies[0]["cache_prompt"] is False
+
+
+def test_chat_empty_with_cache_already_disabled_retries_once(tmp_path: Path, monkeypatch) -> None:
+    bodies: list[dict] = []
+    fake = FakeClient(
+        [
+            _chat_payload("", finish="length", reasoning=""),
+            _chat_payload("recovered prompt", finish="stop", completion=20),
+        ],
+        bodies,
+    )
+    monkeypatch.setattr(httpx, "Client", lambda **_kwargs: fake)
+    result = _local_server(tmp_path, thinking=False).chat(
+        [{"role": "user", "content": "make a prompt"}],
+        max_tokens=16384,
+        enable_thinking=False,
+        prompt_cache=False,
+    )
+    assert result.content == "recovered prompt"
+    assert len(bodies) == 2
+    assert bodies[1].get("cache_prompt") is False
+
+
+def test_chat_empty_with_cache_disabled_reports_detail_when_still_empty(
+    tmp_path: Path, monkeypatch
+) -> None:
+    bodies: list[dict] = []
+    fake = FakeClient(
+        [
+            _chat_payload("", finish="length", reasoning=""),
+            _chat_payload("", finish="length", reasoning=""),
+        ],
+        bodies,
+    )
+    monkeypatch.setattr(httpx, "Client", lambda **_kwargs: fake)
+    with pytest.raises(LlmError) as excinfo:
+        _local_server(tmp_path, thinking=False).chat(
+            [{"role": "user", "content": "make a prompt"}],
+            max_tokens=16384,
+            enable_thinking=False,
+            prompt_cache=False,
+        )
+    assert len(bodies) == 2
+    assert "retried_after_empty_limit=yes" in excinfo.value.detail
+    assert "retried_without_prompt_cache=yes" in excinfo.value.detail
+
+
+def test_chat_stream_requests_usage_chunk(tmp_path: Path, monkeypatch) -> None:
+    bodies: list[dict] = []
+    cancel = threading.Event()
+    fake = FakeClient([_chat_payload("ok", finish="stop", completion=8)], bodies)
+    monkeypatch.setattr(httpx, "Client", lambda **_kwargs: fake)
+    result = _local_server(tmp_path, thinking=False).chat(
+        [{"role": "user", "content": "make a prompt"}],
+        max_tokens=8192,
+        cancel=cancel,
+        enable_thinking=False,
+    )
+    assert result.content == "ok"
+    assert bodies[0]["stream"] is True
+    assert bodies[0]["stream_options"] == {"include_usage": True}
 
 
 def test_chat_cancel_streams_so_it_stops_before_full_answer(tmp_path: Path, monkeypatch) -> None:

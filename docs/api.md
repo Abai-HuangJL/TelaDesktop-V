@@ -1125,6 +1125,13 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
 - 终止生成：只要传入取消令牌，本地与云端请求都会强制使用流式响应（即使该阶段不向前端展示流式内容），
   所以资产抽取 / 分镜 / 编译等非流式阶段也能在下一个 token 到达前停止；发起请求前和每次重试前都会
   检查取消标记。取消后阶段恢复此前状态、不记失败，也不会自动启动下一次修复。
+- 本地模型空答恢复：llama-server 偶尔会在复用前缀缓存时一直生成到 token 上限却没有任何可见输出
+  （`finish_reason=length`、`content_chars=0`、`reasoning_chars=0`，`delta` 只有 `role` 和
+  `content: null`）。导演台全部本地 LLM 阶段都显式带 `cache_prompt: false`；`LlamaServer.chat()`
+  在遇到这种空答时还会自动用 `cache_prompt: false` 再重试一次（即使原本已禁用缓存），并请求
+  `stream_options.include_usage` 让流式响应带回真实的 `prompt_tokens` / `completion_tokens`
+  （此前错误详情里恒为 0/0）。错误 `detail` 新增 `retried_without_prompt_cache` 与
+  `retried_after_empty_limit` 两个标记。
 - 剧本结构校验：`script` 阶段必须同时返回非空 `episodes[].scenes[].text` 与
   `segments[]`（每段 4–15 s，且 `episode`/`scene` 指向已存在的场次）；缺失或引用错误会进入最多
   3 次修复，仍不合格时返回 `DIRECTOR_STAGE_FAILED`，不会把只有分镜段、没有场次的残缺结果落盘。
