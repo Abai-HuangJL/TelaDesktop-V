@@ -358,10 +358,23 @@ export interface AudioModelStatus {
   languages: string[];
   /** Request option names advertised by the checkpoint; null for old exports. */
   requestOptions: string[] | null;
+  /** True when the checkpoint declares no options and the capability bits are inferred. */
+  legacyModel?: boolean;
   /** Whether the model accepts `--language` / `--seed`. */
   supportsLanguage: boolean;
   supportsSeed: boolean;
-  /** The checkpoint requires a reference transcript for voice cloning (F5-TTS). */
+  /** Text-driven emotion capability (IndexTTS2), gated on the checkpoint spec. */
+  supportsEmoText: boolean;
+  supportsEmoVector: boolean;
+  supportsEmoAlpha: boolean;
+  supportsRandom: boolean;
+  supportsDurationFactor: boolean;
+  supportsEmotion: boolean;
+  /** Natural-language instruction accepted (CosyVoice3). */
+  supportsInstruct: boolean;
+  /** Style cue prepended to the synthesis text (VoxCPM2). */
+  supportsStylePrefix: boolean;
+  /** The checkpoint or its family requires a reference transcript (F5-TTS, CosyVoice3). */
   requiresReferenceText: boolean;
   cloneSupported: boolean;
 }
@@ -401,6 +414,33 @@ export interface AudioCloneRequest {
   model?: string;
   /** Transcript of the reference recording, used by some clone families. */
   referenceText?: string;
+  /** Emotion description text (IndexTTS2); mutually exclusive with `emoVector`. */
+  emoText?: string;
+  /** Eight-dim emotion vector: happy, angry, sad, afraid, disgusted, melancholic, surprised, calm. */
+  emoVector?: number[] | null;
+  /** Emotion intensity 0.0–1.0. */
+  emoAlpha?: number | null;
+  /** Inject stochastic emotion; lowers cloning fidelity when on. */
+  useRandom?: boolean;
+  /** Speaking-rate multiplier 0.5–2.0. */
+  durationFactor?: number | null;
+  /** Natural-language instruction / style cue (CosyVoice3). */
+  instruct?: string;
+  /** Style prefix prepended to the synthesis text (VoxCPM2). */
+  stylePrefix?: string;
+}
+
+export interface AudioTrimRequest {
+  sourcePath: string;
+  startSec: number;
+  endSec: number;
+}
+
+export interface AudioTrimResult {
+  path: string;
+  name: string;
+  durationS: number | null;
+  sizeBytes: number;
 }
 
 
@@ -970,7 +1010,8 @@ export interface Spec {
 
 export interface SpecIssue {
   code: string;
-  ruleId: number;
+  /** Rule number from the backend validator; absent for page-local checks. */
+  ruleId?: number;
   level: "block" | "warn" | "info";
   field?: string;
   message: string;

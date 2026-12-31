@@ -116,6 +116,7 @@ config\              设置、实例锁、能力缓存
   presets\<id>.json  配方
   prompts\<id>.json  提示词库片段
   secrets.json       API Key（不进入设置导出与诊断包）
+audio\trim\          预览 / 裁剪弹窗切出的临时片段（clip-*.wav / clip-*.mp4，只增不减，可手动清理）
 logs\                轮转日志
 webview\             WebView2 用户数据
 jobs\                任务快照与索引

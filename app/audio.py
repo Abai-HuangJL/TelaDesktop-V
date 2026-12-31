@@ -33,6 +33,8 @@ DEFAULT_CLONE_MODEL_DIR = "IndexTTS2.5-GGUF"
 # fixed sample capacity.  audio.cpp defaults to 240000 samples (15 s), which
 # rejects longer references with "AudioVAE encoder sample capacity exceeded".
 # The capacity must also stay aligned to the encoder stride (640 samples).
+INDEX_TTS2_FAMILY = "index_tts2"
+COSYVOICE3_FAMILY = "cosyvoice3"
 VOXCPM2_FAMILY = "voxcpm2"
 VOXCPM2_REFERENCE_RATE = 16000
 VOXCPM2_CAPACITY_STRIDE = 640
@@ -40,8 +42,38 @@ VOXCPM2_DEFAULT_CAPACITY = 240000
 VOXCPM2_FALLBACK_CAPACITY = 512000
 VOXCPM2_CAPACITY_SESSION_KEY = "voxcpm2.audiovae_encoder_sample_capacity"
 
+# CosyVoice3 instruct templates.  The default zero-shot template clones the
+# reference timbre; ``instruct`` applies the natural-language instruction.
+COSYVOICE3_TEMPLATE_INSTRUCT = "instruct"
+# CosyVoice3 instructions and prompt transcripts end with this sentinel in the
+# upstream pipeline; the application appends it when the user omitted it.
+END_OF_PROMPT = "<|endofprompt|>"
+# Upstream instruct templates open with this fixed assistant prefix; the
+# dialect/emotion cue follows it (see cosyvoice/utils/common.py ``instruct_list``).
+INSTRUCT_PREFIX = "You are a helpful assistant. "
+
 MAX_CLONE_TEXT = 1000
 MAX_REFERENCE_TEXT = 1000
+MAX_EMO_TEXT = 200
+MAX_INSTRUCT_TEXT = 200
+MAX_STYLE_PREFIX = 100
+# Eight emotion dimensions in the order IndexTTS2 expects the emotion vector:
+# happy, angry, sad, afraid, disgusted, melancholic, surprised, calm.
+EMO_VECTOR_KEYS = ("happy", "angry", "sad", "afraid", "disgusted", "melancholic", "surprised", "calm")
+EMO_VECTOR_DIM = len(EMO_VECTOR_KEYS)
+# The upstream IndexTTS2 web UI rejects emotion vectors whose weights sum to
+# more than 1.5; the audio.cpp engine does not enforce this.  A margin of 1.0
+# is the natural upper bound (the remaining mass is blended with the
+# reference voice's emotion).
+EMO_VECTOR_MAX_SUM = 1.0
+EMO_ALPHA_MIN = 0.0
+EMO_ALPHA_MAX = 1.0
+# Defaults match the engine: emit the option only when it differs so the
+# command preview stays clean and older checkpoints are not surprised.
+EMO_ALPHA_DEFAULT = 1.0
+DURATION_FACTOR_MIN = 0.5
+DURATION_FACTOR_MAX = 2.0
+DURATION_FACTOR_DEFAULT = 1.0
 ASR_SOURCE_EXTS = AUDIO_EXTS | VIDEO_EXTS
 SRT_LANGUAGES = {
     "zh",
@@ -128,6 +160,63 @@ class AudioModel:
     def supports_request_option(self, name: str) -> bool:
         return clone_option_supported(self.family, self.request_options, name)
 
+    @property
+    def supportsEmotion(self) -> bool:
+        """Whether any text-driven emotion control is advertised."""
+        return any(
+            self.supports_request_option(option)
+            for option in (
+                "use_emotion_text",
+                "emotion_text",
+                "emotion_vector",
+                "emotion_alpha",
+                "use_random_emotion",
+            )
+        )
+
+    @property
+    def requiresReferenceText(self) -> bool:
+        """Whether cloning with this model needs the reference transcript.
+
+        The checkpoint spec is authoritative (F5-TTS marks ``reference_text``
+        required).  CosyVoice3 zero-shot cloning always aligns the prompt
+        recording with its words, so the transcript is mandatory for that
+        family even when an older export omits the ``required`` flag.
+        """
+        if "reference_text" in self.required_options:
+            return True
+        return self.family.casefold() == COSYVOICE3_FAMILY
+
+    @property
+    def supportsInstruct(self) -> bool:
+        """Whether the family accepts a natural-language instruction (CosyVoice3).
+
+        Restricted to the CosyVoice3 family: the legacy IndexTTS2 fallback must
+        not open the instruct panel on older checkpoints.
+        """
+        return (
+            self.family.casefold() == COSYVOICE3_FAMILY
+            and self.supports_request_option("instruct")
+        )
+
+    @property
+    def supportsStylePrefix(self) -> bool:
+        """Whether the family takes a style cue as a text prefix (VoxCPM2).
+
+        Gated on the checkpoint spec like the other capabilities: VoxCPM2's
+        style control is purely textual (a parenthesised prefix), but the
+        embedded spec still advertises the options the family accepts.  Only
+        open the panel when the spec advertises at least one VoxCPM2-specific
+        option; an old export with no spec falls back to the family default.
+        """
+        if self.family.casefold() != VOXCPM2_FAMILY:
+            return False
+        if self.request_options is None:
+            return True
+        return self.supports_request_option("reference_text") or self.supports_request_option(
+            "ultimate_clone"
+        )
+
     def as_dict(self) -> dict[str, Any]:
         weights = self.weights
         return {
@@ -142,12 +231,28 @@ class AudioModel:
             "tasks": list(self.tasks),
             "languages": list(self.languages),
             "requestOptions": list(self.request_options) if self.request_options is not None else None,
+            # True when the checkpoint carries no embedded option list, so the
+            # capability bits below are IndexTTS2 compatibility assumptions
+            # rather than declared capabilities.  The UI surfaces this so the
+            # user knows the options may be ignored by an old export.
+            "legacyModel": self.request_options is None,
             "supportsLanguage": self.supports_request_option("language"),
             "supportsSeed": self.supports_request_option("seed"),
-            # Whether the checkpoint itself declares ``reference_text`` as
-            # mandatory (for example F5-TTS).  Family metadata is authoritative;
-            # older exports without an option list are treated as not required.
-            "requiresReferenceText": "reference_text" in self.required_options,
+            # Emotion / speech-rate capability, gated on the checkpoint's embedded
+            # request-option list; unknown old exports keep the IndexTTS2 default.
+            "supportsEmoText": self.supports_request_option("emotion_text"),
+            "supportsEmoVector": self.supports_request_option("emotion_vector"),
+            "supportsEmoAlpha": self.supports_request_option("emotion_alpha"),
+            "supportsRandom": self.supports_request_option("use_random_emotion"),
+            "supportsDurationFactor": self.supports_request_option("duration_scale"),
+            "supportsEmotion": self.supportsEmotion,
+            "supportsInstruct": self.supportsInstruct,
+            "supportsStylePrefix": self.supportsStylePrefix,
+            # Whether the checkpoint or its family requires the reference
+            # transcript (F5-TTS via spec; CosyVoice3 always).  Family metadata
+            # is authoritative; older exports without an option list are
+            # treated as not required unless the family demands it.
+            "requiresReferenceText": self.requiresReferenceText,
             "cloneSupported": self.clone_supported,
         }
 
@@ -523,13 +628,20 @@ def validate_clone_text(text: str) -> str:
     return value
 
 
-def validate_reference_text(text: str) -> str:
-    """Optional transcript of the reference recording.
+def validate_reference_text(text: str, *, required: bool = False) -> str:
+    """Transcript of the reference recording.
 
     Some clone families (F5-TTS, Qwen3 TTS, CosyVoice3) use it to align the
-    prompt audio with its words.  Others ignore it, so an empty value is valid.
+    prompt audio with its words.  Others ignore it, so an empty value is valid
+    unless the selected model requires it.
     """
     value = str(text or "").strip()
+    if required and not value:
+        raise AudioError(
+            "当前模型必须填写参考内容",
+            "AUDIO_REFERENCE_TEXT_REQUIRED",
+            "请填写参考音频里说的文字；可点击「提取音频内容」用 ASR 自动识别后核对",
+        )
     if len(value) > MAX_REFERENCE_TEXT:
         raise AudioError(
             f"参考内容不能超过 {MAX_REFERENCE_TEXT} 字",
@@ -537,6 +649,150 @@ def validate_reference_text(text: str) -> str:
             f"当前 {len(value)} 字",
         )
     return value
+
+
+def validate_emo_text(text: str) -> str:
+    """Optional emotion description for IndexTTS2 (``emotion_text``)."""
+    value = str(text or "").strip()
+    if len(value) > MAX_EMO_TEXT:
+        raise AudioError(
+            f"情感描述不能超过 {MAX_EMO_TEXT} 字",
+            "AUDIO_EMO_TEXT_TOO_LONG",
+            f"当前 {len(value)} 字",
+        )
+    return value
+
+
+def validate_instruct(text: str) -> str:
+    """Optional natural-language instruction (CosyVoice3 ``instruct``)."""
+    value = str(text or "").strip()
+    if len(value) > MAX_INSTRUCT_TEXT:
+        raise AudioError(
+            f"指令不能超过 {MAX_INSTRUCT_TEXT} 字",
+            "AUDIO_INSTRUCT_TOO_LONG",
+            f"当前 {len(value)} 字",
+        )
+    return value
+
+
+def validate_style_prefix(text: str) -> str:
+    """Optional style cue prepended to the synthesis text (VoxCPM2)."""
+    value = str(text or "").strip()
+    if len(value) > MAX_STYLE_PREFIX:
+        raise AudioError(
+            f"风格描述不能超过 {MAX_STYLE_PREFIX} 字",
+            "AUDIO_STYLE_PREFIX_TOO_LONG",
+            f"当前 {len(value)} 字",
+        )
+    return value
+
+
+def validate_emo_alpha(value: float | None) -> float | None:
+    """Validate ``emo_alpha`` in [0.0, 1.0]; ``None`` omits the option."""
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise AudioError("情感强度必须是数字", "AUDIO_EMO_ALPHA_INVALID") from None
+    if not math.isfinite(number) or number < EMO_ALPHA_MIN or number > EMO_ALPHA_MAX:
+        raise AudioError(
+            f"情感强度需在 {EMO_ALPHA_MIN}–{EMO_ALPHA_MAX} 之间",
+            "AUDIO_EMO_ALPHA_INVALID",
+            f"当前 {number}",
+        )
+    return number
+
+
+def validate_duration_factor(value: float | None) -> float | None:
+    """Validate ``duration_factor`` in [0.5, 2.0]; ``None`` omits it."""
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise AudioError("语速必须是数字", "AUDIO_DURATION_FACTOR_INVALID") from None
+    if not math.isfinite(number) or number < DURATION_FACTOR_MIN or number > DURATION_FACTOR_MAX:
+        raise AudioError(
+            f"语速需在 {DURATION_FACTOR_MIN}–{DURATION_FACTOR_MAX} 之间",
+            "AUDIO_DURATION_FACTOR_INVALID",
+            f"当前 {number}",
+        )
+    return number
+
+
+def validate_emo_vector(values: list[Any] | None) -> list[float] | None:
+    """Validate an 8-dim emotion vector; ``None`` / empty omits the option.
+
+    Order: happy, angry, sad, afraid, disgusted, melancholic, surprised, calm.
+    An all-zero vector is treated as "not set" (it would otherwise replace the
+    reference voice's emotion with an empty blend).  The weight sum is capped
+    at ``EMO_VECTOR_MAX_SUM`` (the engine does not check it; the upstream UI
+    caps at 1.5, we stay at 1.0 so the remaining mass follows the reference).
+    """
+    if not values:
+        return None
+    if len(values) != EMO_VECTOR_DIM:
+        raise AudioError(
+            f"情感向量需要 {EMO_VECTOR_DIM} 个数值",
+            "AUDIO_EMO_VECTOR_INVALID",
+            f"当前 {len(values)} 个",
+        )
+    result: list[float] = []
+    for item in values:
+        try:
+            number = float(item)
+        except (TypeError, ValueError):
+            raise AudioError("情感向量必须是数字", "AUDIO_EMO_VECTOR_INVALID") from None
+        if not math.isfinite(number) or number < 0.0 or number > 1.0:
+            raise AudioError(
+                "情感向量各维度需在 0.0–1.0 之间",
+                "AUDIO_EMO_VECTOR_INVALID",
+                f"当前 {number}",
+            )
+        result.append(number)
+    total = sum(result)
+    if total <= 0.0:
+        # All zeros: nothing to control; behave as if the option was omitted
+        # instead of overriding the reference emotion with an empty blend.
+        return None
+    if total > EMO_VECTOR_MAX_SUM:
+        raise AudioError(
+            f"情感向量各维度之和不能超过 {EMO_VECTOR_MAX_SUM:g}",
+            "AUDIO_EMO_VECTOR_SUM",
+            f"当前 {total:g}",
+        )
+    return result
+
+
+def _normalize_emo_alpha(value: Any) -> float | None:
+    """Coerce to float and clamp into the engine's accepted range.
+
+    ``validate_emo_alpha`` rejects out-of-range values at the API boundary;
+    this helper keeps direct callers (old queued specs, imported JSON) safe.
+    """
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number):
+        return None
+    return min(EMO_ALPHA_MAX, max(EMO_ALPHA_MIN, number))
+
+
+def _normalize_duration_factor(value: Any) -> float | None:
+    """Coerce ``duration_scale`` and clamp into the engine's accepted range."""
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number):
+        return None
+    return min(DURATION_FACTOR_MAX, max(DURATION_FACTOR_MIN, number))
 
 
 def normalize_language(value: str, *, allowed: set[str]) -> str:
@@ -628,10 +884,28 @@ def build_clone_argv(
     request_options: Iterable[str] | None = None,
     reference_text: str = "",
     reference_duration_s: float | None = None,
+    emo_text: str = "",
+    emo_vector: list[float] | None = None,
+    emo_alpha: float | None = None,
+    use_random: bool = False,
+    duration_factor: float | None = None,
+    instruct: str = "",
+    style_prefix: str = "",
 ) -> list[str]:
     # See build_asr_argv: accept the dependency's display label here too, so an
     # imported/retried job stored before the normalisation still runs.
     backend = str(backend or "cpu").strip().lower()
+    family_key = family.casefold()
+    # VoxCPM2 expresses style/emotion/rate as a natural-language cue prepended
+    # to the synthesis text; there is no separate CLI option for it.  The
+    # engine's tag-aware chunking keeps the leading (style) cue on the first
+    # chunk and uses continuation mode for later chunks, so a single prefix at
+    # the start of the text is the documented form.
+    effective_text = text
+    if style_prefix and family_key == VOXCPM2_FAMILY:
+        stripped_prefix = style_prefix.strip("()（） ")
+        effective_text = f"({stripped_prefix}) {text}" if stripped_prefix else text
+
     argv = [str(exe), "--task", "clon"]
     if family:
         argv.extend(["--family", family])
@@ -644,7 +918,7 @@ def build_clone_argv(
             "--voice-ref",
             str(reference_path),
             "--text",
-            text,
+            effective_text,
             "--out",
             str(out_path),
             "--out-format",
@@ -670,6 +944,70 @@ def build_clone_argv(
         argv.extend(["--language", language])
     if seed is not None and clone_option_supported(family, request_options, "seed"):
         argv.extend(["--seed", str(int(seed))])
+
+    # Text-driven emotion control (IndexTTS2).  The three emotion sources are
+    # mutually exclusive; an emotion vector takes precedence over a text
+    # description if a caller sends both, and the empty/zero value is treated
+    # as "not set".  Every option is still white-listed against the
+    # checkpoint's spec, and the CLI option names match the embedded
+    # model_spec (``emotion_*``).
+    emo_alpha_value = _normalize_emo_alpha(emo_alpha)
+    duration_factor_value = _normalize_duration_factor(duration_factor)
+    if emo_vector is not None and emo_text:
+        # Keep the two sources exclusive even when called directly (API /
+        # queue import): vector wins, matching the upstream inference API.
+        emo_text = ""
+    if emo_vector is not None and not any(emo_vector):
+        # All-zero vector: treat as not set instead of replacing the
+        # reference voice's emotion with an empty blend.
+        emo_vector = None
+    has_emo_text = bool(emo_text)
+    has_emo_vector = bool(emo_vector)
+    if has_emo_text and clone_option_supported(family, request_options, "use_emotion_text"):
+        argv.extend(["--request-option", "use_emotion_text=true"])
+    if has_emo_text and clone_option_supported(family, request_options, "emotion_text"):
+        argv.extend(["--request-option", f"emotion_text={emo_text}"])
+    if has_emo_vector and clone_option_supported(family, request_options, "emotion_vector"):
+        vector = ",".join(f"{number:g}" for number in emo_vector)
+        argv.extend(["--request-option", f"emotion_vector=[{vector}]"])
+    if (
+        emo_alpha_value is not None
+        and emo_alpha_value != EMO_ALPHA_DEFAULT
+        and clone_option_supported(family, request_options, "emotion_alpha")
+    ):
+        argv.extend(["--request-option", f"emotion_alpha={emo_alpha_value:g}"])
+    if use_random and clone_option_supported(family, request_options, "use_random_emotion"):
+        argv.extend(["--request-option", "use_random_emotion=true"])
+    if (
+        duration_factor_value is not None
+        and duration_factor_value != DURATION_FACTOR_DEFAULT
+        and clone_option_supported(family, request_options, "duration_scale")
+    ):
+        argv.extend(["--request-option", f"duration_scale={duration_factor_value:g}"])
+
+    # CosyVoice3 natural-language instruction.  It switches the request to the
+    # instruct template; the instruction text carries the fixed assistant
+    # prefix and the trailing sentinel used by the upstream pipeline.  An
+    # empty instruction after trimming must not emit the sentinel-only form:
+    # the engine would wrap an empty instruction into a valid prompt and
+    # change the synthesis template for nothing.
+    if instruct and clone_option_supported(family, request_options, "instruct"):
+        instruction = instruct.strip()
+        if instruction.endswith(END_OF_PROMPT):
+            instruction = instruction[: -len(END_OF_PROMPT)].strip()
+        if instruction:
+            if INSTRUCT_PREFIX not in instruction:
+                instruction = f"{INSTRUCT_PREFIX}{instruction}"
+            instruction = f"{instruction}{END_OF_PROMPT}"
+            argv.extend(
+                [
+                    "--request-option",
+                    f"template_name={COSYVOICE3_TEMPLATE_INSTRUCT}",
+                    "--request-option",
+                    f"instruct={instruction}",
+                ]
+            )
+
     if family.casefold() == VOXCPM2_FAMILY:
         # Keep the session reservation large enough for the reference we are
         # about to encode.  The CLI validates that the value is a multiple of
@@ -725,6 +1063,127 @@ def extract_audio(ffmpeg: str | Path, source: Path, destination: Path, *, timeou
             "AUDIO_EXTRACT_FAILED",
             (output or "").strip()[-600:] or f"ffmpeg 返回 {code}",
         )
+
+
+def trim_audio(
+    ffmpeg: str | Path,
+    source: Path,
+    destination: Path,
+    start: float,
+    end: float,
+    *,
+    ffprobe: str | None = None,
+    timeout: float = 600.0,
+) -> Path:
+    """Cut the ``[start, end)`` slice out of an audio/video source to 16 kHz mono WAV.
+
+    The slice is clamped to the real media duration when ffprobe reports it;
+    an invalid interval raises :class:`AudioError` before ffmpeg is invoked.
+    """
+    duration = source_duration(ffprobe, source)
+    if duration is not None:
+        end = min(end, duration)
+    if not math.isfinite(start) or not math.isfinite(end) or start < 0:
+        raise AudioError("裁剪区间不合法", "AUDIO_TRIM_RANGE", f"start={start}, end={end}")
+    if end - start < 0.05:
+        raise AudioError("裁剪片段太短", "AUDIO_TRIM_RANGE", "选区至少需要约 0.05 秒")
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    code, output = run_capture(
+        [
+            str(ffmpeg),
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            f"{start:.3f}",
+            "-to",
+            f"{end:.3f}",
+            "-i",
+            str(source),
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-c:a",
+            "pcm_s16le",
+            str(destination),
+        ],
+        timeout=timeout,
+    )
+    if code != 0 or not destination.is_file() or destination.stat().st_size == 0:
+        raise AudioError(
+            "裁剪音频失败",
+            "AUDIO_TRIM_FAILED",
+            (output or "").strip()[-600:] or f"ffmpeg 返回 {code}",
+        )
+    return destination
+
+
+def trim_video(
+    ffmpeg: str | Path,
+    source: Path,
+    destination: Path,
+    start: float,
+    end: float,
+    *,
+    ffprobe: str | None = None,
+    timeout: float = 600.0,
+) -> Path:
+    """Cut the ``[start, end)`` slice out of a video source to an MP4 clip.
+
+    Re-encodes to H.264 + AAC so the cut is frame-accurate across container
+    and codec combinations. The interval is clamped to the real duration when
+    ffprobe reports it; an invalid interval raises :class:`AudioError`.
+    """
+    duration = source_duration(ffprobe, source)
+    if duration is not None:
+        end = min(end, duration)
+    if not math.isfinite(start) or not math.isfinite(end) or start < 0:
+        raise AudioError("裁剪区间不合法", "AUDIO_TRIM_RANGE", f"start={start}, end={end}")
+    if end - start < 0.05:
+        raise AudioError("裁剪片段太短", "AUDIO_TRIM_RANGE", "选区至少需要约 0.05 秒")
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    code, output = run_capture(
+        [
+            str(ffmpeg),
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            f"{start:.3f}",
+            "-to",
+            f"{end:.3f}",
+            "-i",
+            str(source),
+            # libx264 + yuv420p rejects odd width/height ("width not divisible
+            # by 2"); round the frame down to the largest even size so phone
+            # recordings and legacy captures trim instead of failing.
+            "-vf",
+            "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart",
+            str(destination),
+        ],
+        timeout=timeout,
+    )
+    if code != 0 or not destination.is_file() or destination.stat().st_size == 0:
+        raise AudioError(
+            "裁剪视频失败",
+            "AUDIO_TRIM_FAILED",
+            (output or "").strip()[-600:] or f"ffmpeg 返回 {code}",
+        )
+    return destination
 
 
 def source_has_audio(ffprobe: str | None, source: Path) -> bool:

@@ -15,6 +15,7 @@ export function PathPicker({
   hint,
   disabled = false,
   filters,
+  extraActions,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -24,6 +25,8 @@ export function PathPicker({
   hint?: string;
   disabled?: boolean;
   filters?: { label: string; pattern: string }[];
+  /** Optional slot rendered between the 打开 and 复制 buttons (e.g. trim). */
+  extraActions?: React.ReactNode;
 }) {
   const [probe, setProbe] = useState<ProbeResult | null>(null);
   const [probing, setProbing] = useState(false);
@@ -103,6 +106,7 @@ export function PathPicker({
             打开
           </Button>
         )}
+        {value && extraActions}
         {value && <CopyButton value={value} label="复制" />}
       </div>
       <div className="path-meta">

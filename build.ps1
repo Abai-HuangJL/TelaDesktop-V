@@ -1,4 +1,4 @@
-﻿# 构建脚本：构建前端 -> PyInstaller 打包 -> NSIS 生成安装包
+# 构建脚本：构建前端 -> PyInstaller 打包 -> NSIS 生成安装包
 #
 # 用法：
 #   .\build.ps1                          完整构建（前端 + 应用 + 安装包）

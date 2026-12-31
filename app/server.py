@@ -42,7 +42,15 @@ from .auth import (
     is_loopback_request,
     resolve_access_secret,
 )
-from .audio import models_public
+from .audio import (
+    AudioError,
+    models_public,
+    source_duration,
+    trim_audio,
+    trim_video,
+    validate_source,
+)
+from .media import VIDEO_EXTS
 from .audiorunner import AUDIO_JOB_FILES, ASR_KIND, CLONE_KIND, AudioRunner
 from .batchplan import BatchPlanError, batch_title, expand_matrix
 from .command import (
@@ -199,11 +207,27 @@ class AudioClonePayload(BaseModel):
     # Optional transcript of the reference recording (F5-TTS / Qwen3 TTS /
     # CosyVoice3 use it; other families ignore the flag).
     referenceText: str = ""
+    # Text-driven emotion control (IndexTTS2).  ``emoText`` and ``emoVector``
+    # are mutually exclusive in the UI; whichever is non-empty is sent.
+    emoText: str = ""
+    emoVector: list[float] | None = None
+    emoAlpha: float | None = None
+    useRandom: bool = False
+    durationFactor: float | None = None
+    # CosyVoice3 natural-language instruction; VoxCPM2 style prefix.
+    instruct: str = ""
+    stylePrefix: str = ""
 
 
 class AudioSavePayload(BaseModel):
     name: str = ""
     path: str = ""
+
+
+class AudioTrimPayload(BaseModel):
+    sourcePath: str = ""
+    startSec: float = 0.0
+    endSec: float = 0.0
 
 
 class CredentialsPayload(BaseModel):
@@ -2516,9 +2540,64 @@ def create_app(ctx: AppContext) -> FastAPI:
                 seed=payload.seed,
                 model=payload.model,
                 reference_text=payload.referenceText,
+                emo_text=payload.emoText,
+                emo_vector=payload.emoVector,
+                emo_alpha=payload.emoAlpha,
+                use_random=payload.useRandom,
+                duration_factor=payload.durationFactor,
+                instruct=payload.instruct,
+                style_prefix=payload.stylePrefix,
             )
         )
         return {"job": job}
+
+    @app.post("/api/audio/trim")
+    async def audio_trim(payload: AudioTrimPayload) -> dict[str, Any]:
+        if ctx.serve.is_running():
+            raise JobError("tela serve 正在运行，请先在「服务」页停止后再使用音频功能", "AUDIO_SERVE_BUSY")
+        ffmpeg = _ffmpeg_for_thumbs(ctx)
+        if not ffmpeg:
+            raise JobError("未检测到 FFmpeg，无法裁剪媒体", "AUDIO_FFMPEG_MISSING")
+        ffprobe = _ffprobe_for_ctx(ctx)
+        try:
+            source = validate_source(payload.sourcePath, label="待裁剪媒体")
+            start = float(payload.startSec or 0.0)
+            end = float(payload.endSec or 0.0)
+            is_video = source.suffix.lower() in VIDEO_EXTS
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            stem = f"clip-{stamp}-{time.time_ns() % 1000000:06d}"
+            destination = paths.audio_trim_dir() / (f"{stem}.mp4" if is_video else f"{stem}.wav")
+            if is_video:
+                target = await run_in_threadpool(
+                    lambda: trim_video(
+                        ffmpeg,
+                        source,
+                        destination,
+                        start,
+                        end,
+                        ffprobe=ffprobe,
+                    )
+                )
+            else:
+                target = await run_in_threadpool(
+                    lambda: trim_audio(
+                        ffmpeg,
+                        source,
+                        destination,
+                        start,
+                        end,
+                        ffprobe=ffprobe,
+                    )
+                )
+            duration = source_duration(ffprobe, target)
+            return {
+                "path": str(target),
+                "name": target.name,
+                "durationS": duration,
+                "sizeBytes": target.stat().st_size,
+            }
+        except AudioError as exc:
+            raise JobError(exc.message, exc.code, exc.detail) from exc
 
     @app.get("/api/audio/jobs/{job_id}/files/{name}")
     async def audio_file(job_id: str, name: str, request: Request):
@@ -4535,7 +4614,13 @@ def create_app(ctx: AppContext) -> FastAPI:
 
     @app.post("/api/fs/probe")
     async def fs_probe(payload: ProbePayload) -> dict[str, Any]:
-        return await run_in_threadpool(_probe_path, payload.path)
+        result = await run_in_threadpool(_probe_path, payload.path)
+        # A path typed by hand is checked here, not picked through the native
+        # dialog (which remembers it in MediaGuard).  Remember an existing
+        # media file too, otherwise inline previews of it get 403.
+        if result.get("isFile"):
+            ctx.media.remember(result["path"])
+        return result
 
     @app.post("/api/fs/reveal")
     async def fs_reveal(payload: RevealPayload) -> dict[str, Any]:

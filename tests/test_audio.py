@@ -67,10 +67,12 @@ def _tts_model(
             ]
         }
     _gguf(target / "model-q8_0.gguf", spec, family=family)
+    audio._cached_gguf_tts_info.cache_clear()
     return target
 
 
 def _models(tmp_path: Path) -> Path:
+    audio._cached_gguf_tts_info.cache_clear()
     root = tmp_path / "models" / "audio_models"
     for name in (audio.ASR_MODEL_DIR, audio.ALIGNER_MODEL_DIR):
         target = root / name
@@ -119,7 +121,8 @@ def test_clone_model_reports_required_reference_text(tmp_path: Path) -> None:
     assert model["directory"] == "F5TTS-GGUF"
     assert model["requiresReferenceText"] is True
     assert model["requestOptions"] == ["reference_text", "seed"]
-    # A family that does not mark the transcript as mandatory keeps it optional.
+    # CosyVoice3 zero-shot cloning always needs the prompt transcript, even
+    # when an older export does not flag ``reference_text`` as required.
     _tts_model(
         root,
         "CosyVoice3-GGUF",
@@ -127,7 +130,16 @@ def test_clone_model_reports_required_reference_text(tmp_path: Path) -> None:
         request_options=("reference_text",),
     )
     clones = {item["directory"]: item for item in audio.models_public(tmp_path / "models")["clones"]}
-    assert clones["CosyVoice3-GGUF"]["requiresReferenceText"] is False
+    assert clones["CosyVoice3-GGUF"]["requiresReferenceText"] is True
+    # A family that does not mark the transcript as mandatory keeps it optional.
+    _tts_model(
+        root,
+        "IndexTTS2.5-GGUF",
+        family="index_tts2",
+        request_options=("reference_text", "seed"),
+    )
+    clones = {item["directory"]: item for item in audio.models_public(tmp_path / "models")["clones"]}
+    assert clones["IndexTTS2.5-GGUF"]["requiresReferenceText"] is False
 
 
 def test_clone_models_are_discovered_under_tts_only(tmp_path: Path) -> None:
@@ -198,12 +210,108 @@ def test_reference_text_is_optional_and_bounded() -> None:
     assert exc.value.code == "AUDIO_REFERENCE_TEXT_TOO_LONG"
 
 
+def test_reference_text_can_be_required_per_model() -> None:
+    assert audio.validate_reference_text(" 内容 ", required=True) == "内容"
+    with pytest.raises(audio.AudioError) as exc:
+        audio.validate_reference_text("   ", required=True)
+    assert exc.value.code == "AUDIO_REFERENCE_TEXT_REQUIRED"
+
+
 def test_source_validation_rejects_unknown_extension(tmp_path: Path) -> None:
     source = tmp_path / "notes.txt"
     source.write_text("x", encoding="utf-8")
     with pytest.raises(audio.AudioError) as exc:
         audio.validate_source(source)
     assert exc.value.code == "AUDIO_SOURCE_UNSUPPORTED"
+
+
+def test_trim_rejects_invalid_interval(tmp_path: Path) -> None:
+    source = tmp_path / "clip.wav"
+    source.write_bytes(b"RIFF")
+    destination = tmp_path / "out.wav"
+
+    with pytest.raises(audio.AudioError) as bad_start:
+        audio.trim_audio("ffmpeg", source, destination, -1.0, 2.0)
+    assert bad_start.value.code == "AUDIO_TRIM_RANGE"
+
+    with pytest.raises(audio.AudioError) as tiny:
+        audio.trim_audio("ffmpeg", source, destination, 1.0, 1.02)
+    assert tiny.value.code == "AUDIO_TRIM_RANGE"
+
+
+def test_trim_builds_ffmpeg_slice_and_writes_wav(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = tmp_path / "clip.wav"
+    source.write_bytes(b"RIFF")
+    destination = tmp_path / "out.wav"
+    captured: dict[str, Any] = {}
+
+    def fake_run_capture(argv: list[str], timeout: float = 600.0) -> tuple[int, str]:
+        captured["argv"] = argv
+        destination.write_bytes(b"PCM")
+        return 0, ""
+
+    monkeypatch.setattr(audio, "run_capture", fake_run_capture)
+
+    result = audio.trim_audio("ffmpeg", source, destination, 0.4, 2.8)
+    assert result == destination
+    assert destination.stat().st_size == 3
+    argv = captured["argv"]
+    assert argv[argv.index("-ss") + 1] == "0.400"
+    assert argv[argv.index("-to") + 1] == "2.800"
+    assert "-ac" in argv and argv[argv.index("-ac") + 1] == "1"
+    assert "-ar" in argv and argv[argv.index("-ar") + 1] == "16000"
+    assert "pcm_s16le" in argv
+
+
+def test_trim_video_builds_h264_mp4_and_writes_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = tmp_path / "clip.mp4"
+    source.write_bytes(b"\x00\x00\x00 ftypmp42")
+    destination = tmp_path / "out.mp4"
+    captured: dict[str, Any] = {}
+
+    def fake_run_capture(argv: list[str], timeout: float = 600.0) -> tuple[int, str]:
+        captured["argv"] = argv
+        destination.write_bytes(b"MP4")
+        return 0, ""
+
+    monkeypatch.setattr(audio, "run_capture", fake_run_capture)
+
+    result = audio.trim_video("ffmpeg", source, destination, 0.2, 3.1)
+    assert result == destination
+    argv = captured["argv"]
+    assert argv[argv.index("-ss") + 1] == "0.200"
+    assert argv[argv.index("-to") + 1] == "3.100"
+    assert "libx264" in argv
+    assert "yuv420p" in argv
+    assert "aac" in argv
+    assert "+faststart" in argv
+    # Odd source dimensions must be rounded down to even before libx264/yuv420p.
+    assert argv[argv.index("-vf") + 1] == "scale=trunc(iw/2)*2:trunc(ih/2)*2"
+
+
+def test_trim_video_rejects_invalid_interval(tmp_path: Path) -> None:
+    source = tmp_path / "clip.mp4"
+    source.write_bytes(b"ftyp")
+    destination = tmp_path / "out.mp4"
+
+    with pytest.raises(audio.AudioError) as exc:
+        audio.trim_video("ffmpeg", source, destination, 1.0, 1.02)
+    assert exc.value.code == "AUDIO_TRIM_RANGE"
+
+
+def test_trim_reports_ffmpeg_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = tmp_path / "clip.wav"
+    source.write_bytes(b"RIFF")
+    destination = tmp_path / "out.wav"
+
+    def fake_run_capture(_argv: list[str], timeout: float = 600.0) -> tuple[int, str]:
+        return 1, "boom"
+
+    monkeypatch.setattr(audio, "run_capture", fake_run_capture)
+
+    with pytest.raises(audio.AudioError) as exc:
+        audio.trim_audio("ffmpeg", source, destination, 0.0, 1.0)
+    assert exc.value.code == "AUDIO_TRIM_FAILED"
 
 
 def test_asr_argv_uses_aligner_and_fixed_chunks_for_srt(tmp_path: Path) -> None:
@@ -295,6 +403,327 @@ def test_clone_argv_passes_reference_text_when_present(tmp_path: Path) -> None:
     )
     assert argv[argv.index("--reference-text") + 1] == "这是一段参考内容"
     assert argv[argv.index("--voice-ref") + 1] == str(tmp_path / "ref.wav")
+
+
+def test_clone_argv_emotion_text_and_alpha(tmp_path: Path) -> None:
+    argv = audio.build_clone_argv(
+        exe=tmp_path / "audiocpp_cli.exe",
+        model_dir=tmp_path / "models" / "IndexTTS2.5-GGUF",
+        reference_path=tmp_path / "ref.wav",
+        text="你好",
+        out_path=tmp_path / "out.wav",
+        language="zh",
+        backend="cuda",
+        family="index_tts2",
+        request_options=("use_emotion_text", "emotion_text", "emotion_alpha", "use_random_emotion", "duration_scale"),
+        emo_text="又惊又怕",
+        emo_alpha=0.6,
+        use_random=True,
+        duration_factor=1.2,
+    )
+    assert "use_emotion_text=true" in argv
+    assert "emotion_text=又惊又怕" in argv
+    assert "emotion_alpha=0.6" in argv
+    assert "use_random_emotion=true" in argv
+    assert "duration_scale=1.2" in argv
+    assert not any(item.startswith("emotion_vector=") for item in argv)
+
+
+def test_clone_argv_emotion_vector_format(tmp_path: Path) -> None:
+    vector = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]
+    argv = audio.build_clone_argv(
+        exe=tmp_path / "audiocpp_cli.exe",
+        model_dir=tmp_path / "models" / "IndexTTS2.5-GGUF",
+        reference_path=tmp_path / "ref.wav",
+        text="你好",
+        out_path=tmp_path / "out.wav",
+        language="auto",
+        backend="cuda",
+        family="index_tts2",
+        request_options=("emotion_vector", "emotion_alpha"),
+        emo_vector=vector,
+        emo_alpha=0.8,
+    )
+    assert "emotion_vector=[0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8]" in argv
+    assert "emotion_alpha=0.8" in argv
+    assert not any(item.startswith("emotion_text=") for item in argv)
+
+
+def test_clone_argv_emotion_defaults_are_not_emitted(tmp_path: Path) -> None:
+    # emotion_alpha=1 and duration_scale=1 are the engine defaults, so the
+    # command stays clean when the user did not move the sliders.
+    argv = audio.build_clone_argv(
+        exe=tmp_path / "audiocpp_cli.exe",
+        model_dir=tmp_path / "models" / "IndexTTS2.5-GGUF",
+        reference_path=tmp_path / "ref.wav",
+        text="你好",
+        out_path=tmp_path / "out.wav",
+        language="auto",
+        backend="cuda",
+        family="index_tts2",
+        request_options=("emotion_alpha", "duration_scale"),
+        emo_alpha=1.0,
+        duration_factor=1.0,
+    )
+    assert not any(item.startswith(("emotion_alpha=", "duration_scale=")) for item in argv)
+
+
+def test_clone_argv_omits_zero_emotion_vector(tmp_path: Path) -> None:
+    # An untouched vector page sends [0]*8; it must behave as "not set"
+    # instead of overriding the reference voice's emotion with an empty blend.
+    argv = audio.build_clone_argv(
+        exe=tmp_path / "audiocpp_cli.exe",
+        model_dir=tmp_path / "models" / "IndexTTS2.5-GGUF",
+        reference_path=tmp_path / "ref.wav",
+        text="你好",
+        out_path=tmp_path / "out.wav",
+        language="auto",
+        backend="cuda",
+        family="index_tts2",
+        request_options=("emotion_vector",),
+        emo_vector=[0.0] * 8,
+    )
+    assert not any(item.startswith("emotion_vector=") for item in argv)
+
+
+def test_clone_argv_omits_empty_instruct_sentinel(tmp_path: Path) -> None:
+    # An instruction that trims to empty must not emit template_name=instruct
+    # plus the sentinel-only prompt (the engine would wrap an empty prompt).
+    argv = audio.build_clone_argv(
+        exe=tmp_path / "audiocpp_cli.exe",
+        model_dir=tmp_path / "models" / "CosyVoice3-GGUF",
+        reference_path=tmp_path / "ref.wav",
+        text="你好",
+        out_path=tmp_path / "out.wav",
+        language="auto",
+        backend="cuda",
+        family="cosyvoice3",
+        request_options=("template_name", "instruct"),
+        instruct=f"  {audio.END_OF_PROMPT}  ",
+    )
+    assert not any(item.startswith(("template_name=", "instruct=")) for item in argv)
+
+
+def test_clone_argv_omits_emotion_for_unsupported_family(tmp_path: Path) -> None:
+    argv = audio.build_clone_argv(
+        exe=tmp_path / "audiocpp_cli.exe",
+        model_dir=tmp_path / "models" / "CosyVoice3-GGUF",
+        reference_path=tmp_path / "ref.wav",
+        text="你好",
+        out_path=tmp_path / "out.wav",
+        language="auto",
+        backend="cuda",
+        family="cosyvoice3",
+        request_options=("text_chunk_size", "text_chunk_mode"),
+        emo_text="害怕",
+        emo_vector=[1, 0, 0, 0, 0, 0, 0, 0],
+        emo_alpha=0.7,
+        use_random=True,
+        duration_factor=0.9,
+    )
+    assert not any(
+        item.startswith(("emotion_text=", "emotion_vector=", "emotion_alpha=", "use_emotion_text="))
+        for item in argv
+    )
+    assert "use_random_emotion" not in " ".join(argv)
+    assert "duration_scale" not in " ".join(argv)
+
+
+def test_clone_argv_cosyvoice3_instruct_appends_sentinel(tmp_path: Path) -> None:
+    argv = audio.build_clone_argv(
+        exe=tmp_path / "audiocpp_cli.exe",
+        model_dir=tmp_path / "models" / "CosyVoice3-GGUF",
+        reference_path=tmp_path / "ref.wav",
+        text="你好，欢迎收听",
+        out_path=tmp_path / "out.wav",
+        language="auto",
+        backend="cuda",
+        family="cosyvoice3",
+        request_options=("template_name", "instruct"),
+        instruct="用温柔、轻快的女声朗读",
+    )
+    assert "template_name=instruct" in argv
+    sentinel = audio.END_OF_PROMPT
+    prefix = audio.INSTRUCT_PREFIX
+    assert f"instruct={prefix}用温柔、轻快的女声朗读{sentinel}" in argv
+    # No IndexTTS emotion options leak into a CosyVoice3 job.
+    assert not any(
+        item.startswith(("emotion_text=", "emotion_vector=", "emotion_alpha=")) for item in argv
+    )
+
+
+def test_clone_argv_cosyvoice3_instruct_keeps_existing_sentinel(tmp_path: Path) -> None:
+    sentinel = audio.END_OF_PROMPT
+    argv = audio.build_clone_argv(
+        exe=tmp_path / "audiocpp_cli.exe",
+        model_dir=tmp_path / "models" / "CosyVoice3-GGUF",
+        reference_path=tmp_path / "ref.wav",
+        text="你好",
+        out_path=tmp_path / "out.wav",
+        language="auto",
+        backend="cuda",
+        family="cosyvoice3",
+        request_options=("template_name", "instruct"),
+        instruct=f"冷静播报{sentinel}",
+    )
+    instruction = next(item for item in argv if item.startswith("instruct="))
+    assert instruction.count(sentinel) == 1
+    assert instruction.count(audio.INSTRUCT_PREFIX) == 1
+
+
+def test_clone_argv_cosyvoice3_instruct_prefix_is_not_duplicated(tmp_path: Path) -> None:
+    prefix = audio.INSTRUCT_PREFIX
+    sentinel = audio.END_OF_PROMPT
+    argv = audio.build_clone_argv(
+        exe=tmp_path / "audiocpp_cli.exe",
+        model_dir=tmp_path / "models" / "CosyVoice3-GGUF",
+        reference_path=tmp_path / "ref.wav",
+        text="你好",
+        out_path=tmp_path / "out.wav",
+        language="auto",
+        backend="cuda",
+        family="cosyvoice3",
+        request_options=("template_name", "instruct"),
+        instruct=f"{prefix}请用四川话表达{sentinel}",
+    )
+    instruction = next(item for item in argv if item.startswith("instruct="))
+    assert instruction.count(prefix) == 1
+    assert instruction.count(sentinel) == 1
+    assert instruction == f"instruct={prefix}请用四川话表达{sentinel}"
+
+
+def test_clone_argv_voxcpm2_style_prefix_prepends_text(tmp_path: Path) -> None:
+    argv = audio.build_clone_argv(
+        exe=tmp_path / "audiocpp_cli.exe",
+        model_dir=tmp_path / "models" / "VoxCPM2-GGUF",
+        reference_path=tmp_path / "ref.wav",
+        text="今天天气不错",
+        out_path=tmp_path / "out.wav",
+        language="auto",
+        backend="cuda",
+        family="voxcpm2",
+        request_options=("reference_text",),
+        style_prefix="沉稳的新闻播报员",
+    )
+    text_index = argv.index("--text")
+    assert argv[text_index + 1] == "(沉稳的新闻播报员) 今天天气不错"
+    assert not any(item.startswith("instruct=") for item in argv)
+
+
+def test_clone_argv_voxcpm2_strips_redundant_parens(tmp_path: Path) -> None:
+    argv = audio.build_clone_argv(
+        exe=tmp_path / "audiocpp_cli.exe",
+        model_dir=tmp_path / "models" / "VoxCPM2-GGUF",
+        reference_path=tmp_path / "ref.wav",
+        text="你好",
+        out_path=tmp_path / "out.wav",
+        language="auto",
+        backend="cuda",
+        family="voxcpm2",
+        request_options=("reference_text",),
+        style_prefix="（热情亲切的客服）",
+    )
+    text_index = argv.index("--text")
+    assert argv[text_index + 1] == "(热情亲切的客服) 你好"
+
+
+def test_audio_model_family_capability_flags(tmp_path: Path) -> None:
+    root = tmp_path / "models" / "audio_models"
+    _tts_model(root, "IndexTTS2.5-GGUF", family="index_tts2",
+               request_options=("emotion_text", "emotion_vector", "emotion_alpha"))
+    _tts_model(root, "CosyVoice3-GGUF", family="cosyvoice3",
+               request_options=("template_name", "instruct"))
+    _tts_model(root, "VoxCPM2-GGUF", family="voxcpm2",
+               request_options=("reference_text",))
+    public = audio.models_public(tmp_path / "models")
+    by_family = {item["family"]: item for item in public["clones"]}
+    assert by_family["index_tts2"]["supportsEmotion"] is True
+    assert by_family["index_tts2"]["supportsInstruct"] is False
+    assert by_family["index_tts2"]["supportsStylePrefix"] is False
+    assert by_family["cosyvoice3"]["supportsInstruct"] is True
+    assert by_family["cosyvoice3"]["supportsEmotion"] is False
+    assert by_family["cosyvoice3"]["supportsStylePrefix"] is False
+    assert by_family["voxcpm2"]["supportsStylePrefix"] is True
+    assert by_family["voxcpm2"]["supportsInstruct"] is False
+    assert by_family["voxcpm2"]["supportsEmotion"] is False
+
+
+def test_legacy_indextts_fallback_does_not_open_instruct_panel(tmp_path: Path) -> None:
+    # An old checkpoint with no embedded option list falls back to IndexTTS2
+    # compatibility; the CosyVoice3 instruct panel must still stay closed and
+    # the model is flagged as legacy so the UI can warn about the assumption.
+    root = tmp_path / "models" / "audio_models"
+    _tts_model(root, "IndexTTS2.5-GGUF", family="index_tts2", request_options=None)
+    public = audio.models_public(tmp_path / "models")
+    model = public["clones"][0]
+    assert model["supportsEmotion"] is True
+    assert model["supportsInstruct"] is False
+    assert model["supportsStylePrefix"] is False
+    assert model["legacyModel"] is True
+
+
+def test_modern_model_is_not_flagged_legacy(tmp_path: Path) -> None:
+    root = tmp_path / "models" / "audio_models"
+    _tts_model(
+        root,
+        "IndexTTS2.5-GGUF",
+        family="index_tts2",
+        request_options=("emotion_text", "emotion_vector"),
+    )
+    public = audio.models_public(tmp_path / "models")
+    assert public["clones"][0]["legacyModel"] is False
+
+
+def test_voxcpm2_style_prefix_requires_declared_option(tmp_path: Path) -> None:
+    root = tmp_path / "models" / "audio_models"
+    _tts_model(root, "VoxCPM2-GGUF", family="voxcpm2", request_options=("reference_text",))
+    _tts_model(root, "VoxCPM2-Empty-GGUF", family="voxcpm2", request_options=())
+    public = audio.models_public(tmp_path / "models")
+    flags = {item["directory"]: item["supportsStylePrefix"] for item in public["clones"]}
+    assert flags["VoxCPM2-GGUF"] is True
+    assert flags["VoxCPM2-Empty-GGUF"] is False
+
+
+def test_instruct_and_style_prefix_length_validation() -> None:
+    assert audio.validate_instruct("温柔朗读") == "温柔朗读"
+    assert audio.validate_style_prefix("沉稳播报") == "沉稳播报"
+    with pytest.raises(audio.AudioError) as exc:
+        audio.validate_instruct("x" * (audio.MAX_INSTRUCT_TEXT + 1))
+    assert exc.value.code == "AUDIO_INSTRUCT_TOO_LONG"
+    with pytest.raises(audio.AudioError) as exc:
+        audio.validate_style_prefix("x" * (audio.MAX_STYLE_PREFIX + 1))
+    assert exc.value.code == "AUDIO_STYLE_PREFIX_TOO_LONG"
+
+
+def test_emo_vector_rejects_wrong_dimension() -> None:
+    with pytest.raises(audio.AudioError) as exc:
+        audio.validate_emo_vector([0.1, 0.2, 0.3])
+    assert exc.value.code == "AUDIO_EMO_VECTOR_INVALID"
+
+
+def test_emo_vector_sum_is_capped_and_zero_vector_means_unset() -> None:
+    assert audio.validate_emo_vector([0.0] * 8) is None
+    assert audio.validate_emo_vector(None) is None
+    with pytest.raises(audio.AudioError) as exc:
+        audio.validate_emo_vector([0.5] * 8)
+    assert exc.value.code == "AUDIO_EMO_VECTOR_SUM"
+    # A full-weight single dimension is still fine.
+    assert audio.validate_emo_vector([1.0, 0, 0, 0, 0, 0, 0, 0]) == [
+        1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    ]
+
+
+def test_emo_alpha_and_duration_factor_bounds() -> None:
+    assert audio.validate_emo_alpha(0.6) == 0.6
+    assert audio.validate_emo_alpha(None) is None
+    with pytest.raises(audio.AudioError) as exc:
+        audio.validate_emo_alpha(1.5)
+    assert exc.value.code == "AUDIO_EMO_ALPHA_INVALID"
+    assert audio.validate_duration_factor(1.2) == 1.2
+    assert audio.validate_duration_factor(None) is None
+    with pytest.raises(audio.AudioError) as exc:
+        audio.validate_duration_factor(2.5)
+    assert exc.value.code == "AUDIO_DURATION_FACTOR_INVALID"
 
 
 def test_clone_argv_reserves_voxcpm2_encoder_capacity(tmp_path: Path) -> None:
@@ -467,8 +896,9 @@ class _FakeProcess:
         return 0
 
 
-def _runner(tmp_path: Path, monkeypatch, *, kind: str) -> tuple[AudioRunner, JobStore]:
-    _models(tmp_path)
+def _runner(tmp_path: Path, monkeypatch, *, kind: str, prebuilt: bool = False) -> tuple[AudioRunner, JobStore]:
+    if not prebuilt:
+        _models(tmp_path)
     monkeypatch.setattr(paths, "audio_work_dir", lambda: tmp_path / "work")
     def fake_extract(_ffmpeg, _source, destination, **_kwargs):
         Path(destination).write_bytes(b"RIFF")
@@ -580,6 +1010,113 @@ def test_runner_clone_retry_keeps_reference_text(tmp_path: Path, monkeypatch) ->
     assert argv[argv.index("--reference-text") + 1] == "参考内容"
 
 
+def test_runner_clone_forwards_emotion_options(tmp_path: Path, monkeypatch) -> None:
+    reference = tmp_path / "ref.wav"
+    reference.write_bytes(b"RIFF")
+    _tts_model(
+        tmp_path / "models" / "audio_models",
+        audio.DEFAULT_CLONE_MODEL_DIR,
+        family="index_tts2",
+        request_options=(
+            "use_emotion_text", "emotion_text", "emotion_vector", "emotion_alpha", "use_random_emotion", "duration_scale"
+        ),
+    )
+    runner, store = _runner(tmp_path, monkeypatch, kind="audio-clone", prebuilt=True)
+    job = runner.submit_clone(
+        str(reference),
+        "你好",
+        emo_text="激动",
+        emo_alpha=0.6,
+        use_random=True,
+        duration_factor=1.1,
+    )
+    finished = _wait(store, job["id"])
+    assert finished["status"] == "succeeded", finished.get("error")
+    spec = finished["spec"]
+    assert spec["emoText"] == "激动"
+    assert spec["emoVector"] is None
+    assert spec["emoAlpha"] == 0.6
+    assert spec["useRandom"] is True
+    assert spec["durationFactor"] == 1.1
+    argv = finished["argv"]
+    assert "use_emotion_text=true" in argv
+    assert "emotion_text=激动" in argv
+    assert not any(item.startswith("emotion_vector=") for item in argv)
+    assert "emotion_alpha=0.6" in argv
+    assert "use_random_emotion=true" in argv
+    assert "duration_scale=1.1" in argv
+    meta = json.loads((Path(finished["outputPath"]).parent / "meta.json").read_text(encoding="utf-8"))
+    assert meta["emoText"] == "激动"
+    assert meta["emoVector"] is None
+    assert meta["emoAlpha"] == 0.6
+    assert meta["useRandom"] is True
+    assert meta["durationFactor"] == 1.1
+
+
+def test_runner_clone_rejects_emotion_text_and_vector_together(tmp_path: Path, monkeypatch) -> None:
+    reference = tmp_path / "ref.wav"
+    reference.write_bytes(b"RIFF")
+    _tts_model(
+        tmp_path / "models" / "audio_models",
+        audio.DEFAULT_CLONE_MODEL_DIR,
+        family="index_tts2",
+        request_options=("use_emotion_text", "emotion_text", "emotion_vector"),
+    )
+    runner, _store = _runner(tmp_path, monkeypatch, kind="audio-clone", prebuilt=True)
+    with pytest.raises(JobError) as exc:
+        runner.submit_clone(
+            str(reference),
+            "你好",
+            emo_text="激动",
+            emo_vector=[0.9, 0, 0, 0, 0, 0, 0, 0.1],
+        )
+    assert exc.value.code == "AUDIO_EMO_SOURCE_CONFLICT"
+
+
+def test_build_clone_argv_emotion_vector_wins_over_text(tmp_path: Path) -> None:
+    argv = audio.build_clone_argv(
+        exe=tmp_path / "audiocpp_cli.exe",
+        model_dir=tmp_path / "models" / "IndexTTS2.5-GGUF",
+        reference_path=tmp_path / "ref.wav",
+        text="你好",
+        out_path=tmp_path / "out.wav",
+        language="auto",
+        backend="cuda",
+        family="index_tts2",
+        request_options=("use_emotion_text", "emotion_text", "emotion_vector"),
+        emo_text="激动",
+        emo_vector=[1, 0, 0, 0, 0, 0, 0, 0],
+    )
+    assert "emotion_vector=[1,0,0,0,0,0,0,0]" in argv
+    assert not any(item.startswith(("emotion_text=", "use_emotion_text=")) for item in argv)
+
+
+def test_runner_clone_retry_keeps_emotion_options(tmp_path: Path, monkeypatch) -> None:
+    reference = tmp_path / "ref.wav"
+    reference.write_bytes(b"RIFF")
+    _tts_model(
+        tmp_path / "models" / "audio_models",
+        audio.DEFAULT_CLONE_MODEL_DIR,
+        family="index_tts2",
+        request_options=("emotion_vector", "emotion_alpha"),
+    )
+    runner, store = _runner(tmp_path, monkeypatch, kind="audio-clone", prebuilt=True)
+    job = runner.submit_clone(
+        str(reference),
+        "你好",
+        emo_vector=[0.2, 0, 0, 0, 0, 0, 0, 0.8],
+        emo_alpha=0.7,
+    )
+    finished = _wait(store, job["id"])
+    retried = runner.retry(finished["id"])
+    retried_finished = _wait(store, retried["id"])
+    assert retried_finished["status"] == "succeeded", retried_finished.get("error")
+    assert retried_finished["spec"]["emoVector"] == [0.2, 0, 0, 0, 0, 0, 0, 0.8]
+    assert retried_finished["spec"]["emoAlpha"] == 0.7
+    argv = retried_finished["argv"]
+    assert "emotion_vector=[0.2,0,0,0,0,0,0,0.8]" in argv
+
+
 def test_runner_clone_voxcpm2_reserves_duration_capacity(tmp_path: Path, monkeypatch) -> None:
     reference = tmp_path / "ref.wav"
     reference.write_bytes(b"RIFF")
@@ -619,7 +1156,14 @@ def test_runner_clone_uses_selected_tts_model(tmp_path: Path, monkeypatch) -> No
         request_options=("text_chunk_size", "text_chunk_mode", "seed"),
     )
     runner, store = _runner(tmp_path, monkeypatch, kind="audio-clone")
-    job = runner.submit_clone(str(reference), "你好", language="ko", model="CosyVoice3-GGUF", seed=7)
+    job = runner.submit_clone(
+        str(reference),
+        "你好",
+        language="ko",
+        model="CosyVoice3-GGUF",
+        seed=7,
+        reference_text="参考音频内容",
+    )
     finished = _wait(store, job["id"])
     assert finished["status"] == "succeeded", finished.get("error")
     spec = finished["spec"]
@@ -651,6 +1195,50 @@ def test_runner_clone_rejects_unknown_model(tmp_path: Path, monkeypatch) -> None
     with pytest.raises(JobError) as exc:
         runner.submit_clone(str(reference), "你好", model="Missing-GGUF")
     assert exc.value.code == "AUDIO_MODEL_UNKNOWN"
+
+
+def test_runner_clone_requires_reference_text_for_cosyvoice3(tmp_path: Path, monkeypatch) -> None:
+    reference = tmp_path / "ref.wav"
+    reference.write_bytes(b"RIFF")
+    _tts_model(
+        tmp_path / "models" / "audio_models",
+        "CosyVoice3-GGUF",
+        family="cosyvoice3",
+        name="CosyVoice3",
+        request_options=("reference_text", "seed"),
+    )
+    runner, store = _runner(tmp_path, monkeypatch, kind="audio-clone")
+    with pytest.raises(JobError) as exc:
+        runner.submit_clone(str(reference), "你好", model="CosyVoice3-GGUF")
+    assert exc.value.code == "AUDIO_REFERENCE_TEXT_REQUIRED"
+    # A whitespace-only transcript is still empty.
+    with pytest.raises(JobError) as exc:
+        runner.submit_clone(str(reference), "你好", model="CosyVoice3-GGUF", reference_text="   ")
+    assert exc.value.code == "AUDIO_REFERENCE_TEXT_REQUIRED"
+    job = runner.submit_clone(
+        str(reference), "你好", model="CosyVoice3-GGUF", reference_text="参考音频内容"
+    )
+    finished = _wait(store, job["id"])
+    assert finished["status"] == "succeeded", finished.get("error")
+    assert finished["spec"]["referenceText"] == "参考音频内容"
+
+
+def test_runner_clone_keeps_reference_text_optional_for_other_models(tmp_path: Path, monkeypatch) -> None:
+    reference = tmp_path / "ref.wav"
+    reference.write_bytes(b"RIFF")
+    _tts_model(
+        tmp_path / "models" / "audio_models",
+        "IndexTTS2.5-GGUF",
+        family="index_tts2",
+        name="IndexTTS2.5",
+        request_options=("reference_text", "seed"),
+    )
+    runner, store = _runner(tmp_path, monkeypatch, kind="audio-clone")
+    job = runner.submit_clone(str(reference), "你好", model=audio.DEFAULT_CLONE_MODEL_DIR)
+    finished = _wait(store, job["id"])
+    assert finished["status"] == "succeeded", finished.get("error")
+    assert finished["spec"]["referenceText"] == ""
+    assert "--reference-text" not in finished["argv"]
 
 
 def test_runner_clone_rejects_long_text(tmp_path: Path, monkeypatch) -> None:

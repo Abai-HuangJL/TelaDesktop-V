@@ -140,6 +140,21 @@ def test_pick_remembers_paths(client_env, monkeypatch) -> None:
     assert client.get("/api/media/preview", params={"path": str(picked)}).status_code == 200
 
 
+def test_probe_remembers_manually_typed_media_paths(client_env) -> None:
+    """A hand-typed path is previewable after /api/fs/probe, not only after the picker."""
+    client, _ctx, tmp_path = client_env
+    typed = tmp_path / "typed.png"
+    typed.write_bytes(PNG)
+    blocked = tmp_path / "notmedia.txt"
+    blocked.write_text("x", encoding="utf-8")
+    assert client.get("/api/media/preview", params={"path": str(typed)}).status_code == 403
+    assert client.post("/api/fs/probe", json={"path": str(typed)}).json()["isFile"] is True
+    assert client.get("/api/media/preview", params={"path": str(typed)}).status_code == 200
+    # Non-media files are not remembered (they would still be refused as media).
+    assert client.post("/api/fs/probe", json={"path": str(blocked)}).json()["isFile"] is True
+    assert client.get("/api/media/preview", params={"path": str(blocked)}).status_code == 403
+
+
 def test_pick_failure_is_reported_not_internal(client_env, monkeypatch) -> None:
     """A broken native dialog must surface an actionable message.
 
