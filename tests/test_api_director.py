@@ -34,6 +34,18 @@ def api(tmp_path, monkeypatch, fake_probe):
         yield client, ctx, tmp_path
 
 
+def test_director_create_accepts_an_empty_style_base(api) -> None:
+    client, _ctx, _tmp = api
+    created = client.post(
+        "/api/director/projects",
+        json={"entry": "idea", "title": "凶宅", "idea": "一句话", "g0": {"aspect": "9:16"}},
+    )
+    assert created.status_code == 200, created.text
+    project = created.json()["project"]
+    assert project["g0"]["styleBase"] == ""
+    assert project["stages"]["g0"] == "idle"
+
+
 def test_director_patch_assets_only_marks_later_stages(api) -> None:
     client, ctx, _tmp = api
     created = client.post(

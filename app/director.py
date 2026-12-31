@@ -115,8 +115,13 @@ def new_director_id() -> str:
     return f"dr-{stamp}-{int(now * 1000) % 1000:03d}-{seq % 1000:03d}"
 
 
-def normalize_g0(raw: Any, *, aspect: str = "") -> dict[str, Any]:
-    """Merge and validate the six G0 locks."""
+def normalize_g0(raw: Any, *, aspect: str = "", require_style: bool = True) -> dict[str, Any]:
+    """Merge and validate the six G0 locks.
+
+    Project creation passes ``require_style=False``: the create page deliberately
+    no longer asks for the style base (it is chosen in the G0 stage), so an
+    empty style only becomes an error when the G0 stage is confirmed.
+    """
     out = dict(DEFAULT_G0)
     if isinstance(raw, dict):
         out.update({key: raw[key] for key in DEFAULT_G0 if key in raw})
@@ -133,8 +138,12 @@ def normalize_g0(raw: Any, *, aspect: str = "") -> dict[str, Any]:
     if tier not in _DURATION_TIERS:
         raise DirectorError("时长档只能是 4/5/8/12/15", "DIRECTOR_G0_INVALID")
     out["durationTier"] = tier
-    if str(out.get("styleBase") or "") not in _STYLE_BASES:
-        raise DirectorError("请选择画风基底", "DIRECTOR_G0_INVALID")
+    style = str(out.get("styleBase") or "")
+    if require_style:
+        if style not in _STYLE_BASES:
+            raise DirectorError("请选择画风基底", "DIRECTOR_G0_INVALID")
+    elif style and style not in _STYLE_BASES:
+        raise DirectorError("画风基底不合法", "DIRECTOR_G0_INVALID")
     if out["seam"] not in _SEAMS:
         raise DirectorError("段缝策略不合法", "DIRECTOR_G0_INVALID")
     if out["language"] not in {"zh", "en"}:
@@ -440,7 +449,7 @@ class DirectorStore:
                 entry=entry,
                 idea=idea,
                 script=script,
-                g0=normalize_g0(g0 or {}),
+                g0=normalize_g0(g0 or {}, require_style=False),
             )
             self.project_dir(project_id).mkdir(parents=True, exist_ok=True)
             return self.save(project)

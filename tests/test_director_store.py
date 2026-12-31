@@ -75,6 +75,21 @@ def test_normalize_g0_defaults() -> None:
     assert g0["language"] == "zh"
 
 
+def test_store_create_allows_an_empty_style_base(tmp_path: Path) -> None:
+    store = DirectorStore(tmp_path / "director", output_dir_provider=lambda: tmp_path / "output")
+    project = store.create(
+        title="凶宅",
+        entry="idea",
+        idea="一句话",
+        g0={"aspect": "9:16", "styleBase": ""},
+    )
+    assert project["stages"]["g0"] == "idle"
+    assert project["g0"]["styleBase"] == ""
+    with pytest.raises(DirectorError) as caught:
+        normalize_g0({"aspect": "9:16", "styleBase": ""})
+    assert caught.value.code == "DIRECTOR_G0_INVALID"
+
+
 def test_normalize_g0_rejects_bad_values() -> None:
     with pytest.raises(DirectorError) as caught:
         normalize_g0({"aspect": "auto", "styleBase": "BASE_ANIME"})
