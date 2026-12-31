@@ -50,7 +50,7 @@
 > `test_route_targets.py` 的追加。`pytest`（全量）**1660 passed**（含真机验收修复新增的 10 条回归）；`tsc --noEmit` 0 error；
 > `pnpm build` 通过（1809 modules，bundle `index-BA4cXyv2.js` 1,029.01 kB / `index-BEw5Ahq_.css` 138.98 kB）；
 > `python -m app.main --smoke-test` 通过（`version 0.21.0`，本会话用 `TELA_DATA_DIR=.tmp\smoke-data`）。
-> 已执行 `build.ps1 -Version 0.21.0` 完整打包（见下方构建记录）；**已发布** GitHub Release `v0.21.0`（<https://github.com/mailzwj/TelaDesktop/releases/tag/v0.21.0>，安装包 `TelaDesktop-Setup-0.21.0.exe`，发布说明见 `docs/release-0.21.0.md`）。
+> 已执行 `build.ps1 -Version 0.21.0` 完整打包（见下方构建记录）；**已发布** GitHub Release `v0.21.0`（<https://github.com/mailzwj/TelaDesktop/releases/tag/v0.21.0>，安装包 `TelaDesktop-Setup-0.21.0.exe` 24,461,786 字节 / SHA256 `774B1E18ED49539DD1350461C4251D10363EC7A2FAD4DDBEAF2E9F3D50A911C9`，发布说明见 `docs/release-0.21.0.md`；2026-12-31 晚同版本重打包后重新发布）。
 >
 > 文件：`app/director.py`、`app/director_prompt.py`、`app/director_lint.py`、`app/directorspec.py`、
 > `app/directorservice.py`、`app/prompt_h3.py`、`app/prompts.py`、`app/mvmedia.py`、`app/paths.py`、

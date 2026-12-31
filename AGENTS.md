@@ -31,7 +31,7 @@
 - 产物（2026-12-29，**`0.21.0`** 导演台；`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0` 完整流水线通过、冒烟健康检查通过；未内置引擎）：
   - `dist\TelaDesktop-Setup-0.21.0.exe` —— NSIS 安装包（24,439,104 字节，FileVersion/ProductVersion `0.21.0`，SHA256 `0132F2B3F697F83C48292E73F87DF76DAF4E5727C3F5A9A5F916F37ED0A508A4`）。
   - `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` —— 工作区外发布副本（SHA256 与本次构建相同）。
-  - **已发布 GitHub Release 为 `v0.21.0`**：<https://github.com/mailzwj/TelaDesktop/releases/tag/v0.21.0>（安装包 `TelaDesktop-Setup-0.21.0.exe`，24,460,683 字节，SHA256 `FC78A9FE40453F17EA3C6A25342FA8CA3D999EC3212C91C5E3666DB54C5512B5`，发布说明取自 `docs/release-0.21.0.md`；GitHub 资产 digest `sha256:fc78a9fe40453f17ea3c6a25342fa8ca3d999ec3212c91c5e3666db54c5512b5`）。
+  - **已发布 GitHub Release 为 `v0.21.0`**：<https://github.com/mailzwj/TelaDesktop/releases/tag/v0.21.0>（安装包 `TelaDesktop-Setup-0.21.0.exe`，24,461,786 字节，SHA256 `774B1E18ED49539DD1350461C4251D10363EC7A2FAD4DDBEAF2E9F3D50A911C9`，发布说明取自 `docs/release-0.21.0.md`；GitHub 资产 digest `sha256:774b1e18ed49539dd1350461c4251d10363ec7a2fad4ddbeaf2e9f3d50a911c9`）。
 
 - 产物（2026-12-30，**`0.20.1`** 音频工作台；`build.ps1 -Version 0.20.1` 完整流水线通过、冒烟 `version 0.20.1`；未内置引擎）：
   - `dist\TelaDesktop-Setup-0.20.1.exe` —— NSIS 安装包（24,175,500 字节，FileVersion/ProductVersion `0.20.1`，SHA256 `AB5CC93D36C48B9F402952555A12C9440B926B239C4B1E27D139CEAC4BECCE77`）。
