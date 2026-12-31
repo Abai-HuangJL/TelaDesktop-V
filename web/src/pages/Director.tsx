@@ -1,6 +1,24 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, BookOpen, CheckCircle2, Cloud, Cpu, FileDown, Play, RefreshCw, Square } from "lucide-react";
+import {
+  ArrowLeft,
+  BookOpen,
+  CheckCircle2,
+  Clapperboard,
+  Cloud,
+  Cpu,
+  FileDown,
+  Film,
+  Images,
+  Layers,
+  ListTree,
+  LockKeyhole,
+  Play,
+  RefreshCw,
+  ScrollText,
+  Square,
+  Wand2,
+} from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import type { DirectorAsset, DirectorOptions, DirectorProject, DirectorShot, DirectorThinkingLevel, MinimalProfile } from "../lib/types";
 import { DIRECTOR_HASH } from "../lib/router";
@@ -263,7 +281,7 @@ export function DirectorPage({
   }
   if (projectQuery.isError || !project) {
     return (
-      <div className="page">
+      <div className="page director-page">
         <Card>
           <CardBody>
             <EmptyState
@@ -582,51 +600,51 @@ export function DirectorPage({
     ) : null;
 
   return (
-    <div className="page">
+    <div className="page director-page">
       <header className="director-head">
-        <div className="row gap-2">
-          <Button variant="ghost" size="sm" icon={<ArrowLeft size={14} />} onClick={() => onNavigate(DIRECTOR_HASH)}>
-            返回
-          </Button>
-          <h1>{project.title}</h1>
-          <Badge>{project.entry === "idea" ? "链 1 · 一句话创意" : "链 2 · 已有剧本"}</Badge>
-          {running && <Spinner size={14} />}
-        </div>
-        <div className="director-head-meta">
+        <div className="director-head-main">
+          <div className="director-title-row">
+            <Button variant="ghost" size="sm" icon={<ArrowLeft size={14} />} onClick={() => onNavigate(DIRECTOR_HASH)}>
+              返回
+            </Button>
+            <h2>{project.title}</h2>
+            <Badge tone="accent">{project.entry === "idea" ? "链 1 · 一句话创意" : "链 2 · 已有剧本"}</Badge>
+            {running && <Spinner size={14} />}
+          </div>
           <p className="muted small">
             当前阶段：{STAGE_LABELS[stage]} · 共 {STAGE_KEYS.length} 步
           </p>
-          <div className="director-head-actions">
-            {canCancelLlm && (
-              <Button
-                variant="danger"
-                size="sm"
-                icon={<Square size={12} />}
-                loading={cancelLlm.isPending}
-                onClick={() => cancelLlm.mutate()}
-              >
-                终止生成
-              </Button>
-            )}
-            <label
-              className="director-thinking"
-              title="作用于导演台所有大模型阶段（大纲 / 剧本 / 资产抽取 / 分镜 / 编译）。本地模型按思维预算映射；云端按 reasoning_effort 映射，端点不支持该字段时会自动回退。"
+        </div>
+        <div className="director-head-actions">
+          {canCancelLlm && (
+            <Button
+              variant="danger"
+              size="sm"
+              icon={<Square size={12} />}
+              loading={cancelLlm.isPending}
+              onClick={() => cancelLlm.mutate()}
             >
-              <span>思考强度</span>
-              <Select
-                className="director-thinking-select"
-                aria-label="思考强度"
-                value={thinkingLevel}
-                disabled={running || act.isPending}
-                onChange={(event) => saveThinking(event.target.value as DirectorThinkingLevel)}
-              >
-                <option value="off">关闭思考</option>
-                <option value="low">低</option>
-                <option value="medium">中</option>
-                <option value="high">高</option>
-              </Select>
-            </label>
-          </div>
+              终止生成
+            </Button>
+          )}
+          <label
+            className="director-thinking"
+            title="作用于导演台所有大模型阶段（大纲 / 剧本 / 资产抽取 / 分镜 / 编译）。本地模型按思维预算映射；云端按 reasoning_effort 映射，端点不支持该字段时会自动回退。"
+          >
+            <span>思考强度</span>
+            <Select
+              className="director-thinking-select"
+              aria-label="思考强度"
+              value={thinkingLevel}
+              disabled={running || act.isPending}
+              onChange={(event) => saveThinking(event.target.value as DirectorThinkingLevel)}
+            >
+              <option value="off">关闭思考</option>
+              <option value="low">低</option>
+              <option value="medium">中</option>
+              <option value="high">高</option>
+            </Select>
+          </label>
         </div>
       </header>
 
@@ -662,90 +680,98 @@ export function DirectorPage({
         </button>
       </div>
 
-      <nav aria-label="导演流程">
-        <ol className="director-steps">
-          {STAGE_KEYS.map((name, index) => {
-            const status = stages[name] || "idle";
-            const complete = status === "confirmed" || status === "done";
-            return (
-              <li
-                key={name}
-                className={`director-step ${stage === name ? "is-current" : ""} ${complete ? "is-complete" : ""}`}
-              >
-                <button
-                  type="button"
-                  className="director-step-button"
-                  aria-current={stage === name ? "step" : undefined}
-                  aria-label={`${STAGE_LABELS[name]}（${STATUS_LABEL[status] || status}）`}
-                  onClick={() => setStage(name)}
+      <nav aria-label="导演流程" className="wb-card director-steps-card">
+        <header className="wb-card-head">
+          <Layers size={15} />
+          <h3>导演流程</h3>
+          <span className="muted small">
+            当前阶段：{STAGE_LABELS[stage]} · 共 {STAGE_KEYS.length} 步
+          </span>
+        </header>
+        <div className="wb-card-body director-steps-body">
+          <ol className="director-steps">
+            {STAGE_KEYS.map((name, index) => {
+              const status = stages[name] || "idle";
+              const complete = status === "confirmed" || status === "done";
+              return (
+                <li
+                  key={name}
+                  className={`director-step ${stage === name ? "is-current" : ""} ${complete ? "is-complete" : ""}`}
                 >
-                  <span className="director-step-index" aria-hidden>
-                    {complete ? "✓" : index + 1}
-                  </span>
-                  <span className="director-step-body">
-                    <span className="director-step-label">{STAGE_LABELS[name]}</span>
-                    <span className={`director-step-status tone-${statusTone(status)}`}>
-                      <span className="director-step-dot" aria-hidden />
-                      {STATUS_LABEL[status] || status}
+                  <button
+                    type="button"
+                    className="director-step-button"
+                    aria-current={stage === name ? "step" : undefined}
+                    aria-label={`${STAGE_LABELS[name]}（${STATUS_LABEL[status] || status}）`}
+                    onClick={() => setStage(name)}
+                  >
+                    <span className="director-step-index" aria-hidden>
+                      {complete ? "✓" : index + 1}
                     </span>
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ol>
+                    <span className="director-step-body">
+                      <span className="director-step-label">{STAGE_LABELS[name]}</span>
+                      <span className={`director-step-status tone-${statusTone(status)}`}>
+                        <span className="director-step-dot" aria-hidden />
+                        {STATUS_LABEL[status] || status}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
       </nav>
 
       {stage === "g0" && (
-        <Card>
-          <CardBody>
-            <h2>G0 锁卡</h2>
-            <div className="row gap-2">
-              <Field label="画幅">
-                <Select
-                  value={project.g0.aspect}
-                  onChange={(event) => saveG0({ g0: { ...project.g0, aspect: event.target.value } })}
-                >
-                  <option value="9:16">9:16</option>
-                  <option value="16:9">16:9</option>
-                </Select>
-              </Field>
-              <Field label="时长档（秒）">
-                <Select
-                  value={String(project.g0.durationTier)}
-                  onChange={(event) => saveG0({ g0: { ...project.g0, durationTier: Number(event.target.value) } })}
-                >
-                  {[4, 5, 8, 12, 15].map((value) => (
-                    <option key={value} value={value}>
-                      {value}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="画风基底">
-                <Select
-                  value={project.g0.styleBase}
-                  onChange={(event) => saveG0({ g0: { ...project.g0, styleBase: event.target.value } })}
-                >
-                  <option value="">请选择</option>
-                  <option value="BASE_LIVE">写实</option>
-                  <option value="BASE_ANIME">动画</option>
-                  <option value="BASE_2D">2D</option>
-                  <option value="BASE_INK">水墨</option>
-                </Select>
-              </Field>
-              <Field label="段缝">
-                <Select
-                  value={project.g0.seam}
-                  onChange={(event) => saveG0({ g0: { ...project.g0, seam: event.target.value } })}
-                >
-                  <option value="hard-cut">硬切</option>
-                  <option value="tail-anchor">尾帧锚</option>
-                  <option value="empty-transition">空镜过渡</option>
-                </Select>
-              </Field>
-            </div>
-            <h3>空间锚点</h3>
+        <StageCard icon={<LockKeyhole size={15} />} title="G0 锁卡" hint="画幅 · 时长档 · 画风基底 · 段缝 · 空间锚点">
+          <div className="director-field-grid">
+            <Field label="画幅">
+              <Select
+                value={project.g0.aspect}
+                onChange={(event) => saveG0({ g0: { ...project.g0, aspect: event.target.value } })}
+              >
+                <option value="9:16">9:16</option>
+                <option value="16:9">16:9</option>
+              </Select>
+            </Field>
+            <Field label="时长档（秒）">
+              <Select
+                value={String(project.g0.durationTier)}
+                onChange={(event) => saveG0({ g0: { ...project.g0, durationTier: Number(event.target.value) } })}
+              >
+                {[4, 5, 8, 12, 15].map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="画风基底">
+              <Select
+                value={project.g0.styleBase}
+                onChange={(event) => saveG0({ g0: { ...project.g0, styleBase: event.target.value } })}
+              >
+                <option value="">请选择</option>
+                <option value="BASE_LIVE">写实</option>
+                <option value="BASE_ANIME">动画</option>
+                <option value="BASE_2D">2D</option>
+                <option value="BASE_INK">水墨</option>
+              </Select>
+            </Field>
+            <Field label="段缝">
+              <Select
+                value={project.g0.seam}
+                onChange={(event) => saveG0({ g0: { ...project.g0, seam: event.target.value } })}
+              >
+                <option value="hard-cut">硬切</option>
+                <option value="tail-anchor">尾帧锚</option>
+                <option value="empty-transition">空镜过渡</option>
+              </Select>
+            </Field>
+          </div>
+          <h3 className="director-subhead">空间锚点</h3>
+          <div className="director-field-grid">
             <Field label="固定物（逗号分隔）">
               <Input
                 defaultValue={project.space.furniture.join("，")}
@@ -778,107 +804,103 @@ export function DirectorPage({
                 }
               />
             </Field>
-            <div className="row gap-2">
-              <Button
-                variant="primary"
-                loading={act.isPending}
-                disabled={!canStage("g0")}
-                icon={<CheckCircle2 size={14} />}
-                onClick={() => confirm("g0")}
-              >
-                确认锁卡
-              </Button>
-              <Button variant="ghost" onClick={() => reopen("g0")} disabled={!canStage("g0")}>
-                打回重开
-              </Button>
-            </div>
-          </CardBody>
-        </Card>
+          </div>
+          <StageFooter>
+            <Button
+              variant="primary"
+              loading={act.isPending}
+              disabled={!canStage("g0")}
+              icon={<CheckCircle2 size={14} />}
+              onClick={() => confirm("g0")}
+            >
+              确认锁卡
+            </Button>
+            <Button variant="ghost" onClick={() => reopen("g0")} disabled={!canStage("g0")}>
+              打回重开
+            </Button>
+          </StageFooter>
+        </StageCard>
       )}
 
       {stage === "outline" && (
-        <Card>
-          <CardBody>
-            <h2>大纲</h2>
-            {streamPanel}
-            {project.outline ? (
-              <OutlineView outline={project.outline} />
-            ) : (
-              <EmptyState title="还没有大纲" description="点击「生成大纲」调用现有提示词助手。" />
-            )}
-            <div className="row gap-2">
-              <Button
-                variant="primary"
-                loading={act.isPending}
-                disabled={!canStage("outline")}
-                onClick={generateOutline}
-              >
-                生成大纲
-              </Button>
-              <Button onClick={() => confirm("outline")} disabled={!canStage("outline")}>
-                确认并继续
-              </Button>
-              <Button variant="ghost" onClick={() => reopen("outline")} disabled={!canStage("outline")}>
-                打回重开
-              </Button>
-            </div>
-          </CardBody>
-        </Card>
+        <StageCard icon={<ListTree size={15} />} title="大纲" hint="一句话故事 · 分集卡片 · 空间锚点建议">
+          {streamPanel}
+          {project.outline ? (
+            <OutlineView outline={project.outline} />
+          ) : (
+            <EmptyState title="还没有大纲" description="点击「生成大纲」调用现有提示词助手。" />
+          )}
+          <StageFooter>
+            <Button
+              variant="primary"
+              loading={act.isPending}
+              disabled={!canStage("outline")}
+              onClick={generateOutline}
+            >
+              生成大纲
+            </Button>
+            <Button onClick={() => confirm("outline")} disabled={!canStage("outline")}>
+              确认并继续
+            </Button>
+            <Button variant="ghost" onClick={() => reopen("outline")} disabled={!canStage("outline")}>
+              打回重开
+            </Button>
+          </StageFooter>
+        </StageCard>
       )}
 
       {stage === "script" && (
-        <Card>
-          <CardBody>
-            <h2>剧本</h2>
-            {streamPanel}
+        <StageCard icon={<ScrollText size={15} />} title="剧本" hint="分集场次卡片 · 分镜段卡片 · 剧本体检">
+          {streamPanel}
+          {project.entry === "script" && (
+            <InlineAlert tone={project.scriptCheck.status === "skipped" ? "warn" : "info"} title="剧本体检">
+              {project.scriptCheck.status === "skipped"
+                ? `已跳过（${project.scriptCheck.at}）`
+                : project.scriptCheck.status === "done"
+                  ? `已完成，${project.scriptCheck.issues.length} 条问题`
+                  : "尚未体检"}
+            </InlineAlert>
+          )}
+          {project.script ? (
+            <ScriptView script={project.script} />
+          ) : (
+            <EmptyState title="还没有剧本" description="点击「生成剧本 / 体检」。" />
+          )}
+          <StageFooter>
+            <Button
+              variant="primary"
+              loading={act.isPending}
+              disabled={!canStage("script")}
+              onClick={generateScript}
+            >
+              {project.entry === "script" ? "剧本体检" : "生成剧本"}
+            </Button>
             {project.entry === "script" && (
-              <InlineAlert tone={project.scriptCheck.status === "skipped" ? "warn" : "info"} title="剧本体检">
-                {project.scriptCheck.status === "skipped"
-                  ? `已跳过（${project.scriptCheck.at}）`
-                  : project.scriptCheck.status === "done"
-                    ? `已完成，${project.scriptCheck.issues.length} 条问题`
-                    : "尚未体检"}
-              </InlineAlert>
-            )}
-            {project.script ? (
-              <ScriptView script={project.script} />
-            ) : (
-              <EmptyState title="还没有剧本" description="点击「生成剧本 / 体检」。" />
-            )}
-            <div className="row gap-2">
               <Button
-                variant="primary"
-                loading={act.isPending}
+                variant="ghost"
                 disabled={!canStage("script")}
-                onClick={generateScript}
+                onClick={() => call(() => api.directorScriptSkip(projectId))}
               >
-                {project.entry === "script" ? "剧本体检" : "生成剧本"}
+                跳过体检
               </Button>
-              {project.entry === "script" && (
-                <Button
-                  variant="ghost"
-                  disabled={!canStage("script")}
-                  onClick={() => call(() => api.directorScriptSkip(projectId))}
-                >
-                  跳过体检
-                </Button>
-              )}
-              <Button onClick={() => confirm("script")} disabled={!canStage("script")}>
-                确认并继续
-              </Button>
-              <Button variant="ghost" onClick={() => reopen("script")} disabled={!canStage("script")}>
-                打回重开
-              </Button>
-            </div>
-          </CardBody>
-        </Card>
+            )}
+            <Button onClick={() => confirm("script")} disabled={!canStage("script")}>
+              确认并继续
+            </Button>
+            <Button variant="ghost" onClick={() => reopen("script")} disabled={!canStage("script")}>
+              打回重开
+            </Button>
+          </StageFooter>
+        </StageCard>
       )}
 
       {stage === "assets" && (
-        <Card>
-          <CardBody>
-            <h2>资产（9 图预算）</h2>
-            {streamPanel}
+        <StageCard
+          icon={<Images size={15} />}
+          title={`资产（${project.assets.budget} 图预算）`}
+          hint="图槽 · Ideogram 纯文生图 → RelayVSR ×2"
+        >
+          {streamPanel}
             <p className="muted small">
               已用 {project.assets.items.filter((item) => item.slot).length} / {project.assets.budget} 个图槽。
               资产图 = Ideogram 纯文生图 → RelayVSR ×2。
@@ -967,7 +989,7 @@ export function DirectorPage({
                 </tbody>
               </table>
             )}
-            <div className="row gap-2">
+            <StageFooter>
               <Button
                 variant="primary"
                 loading={act.isPending}
@@ -990,9 +1012,8 @@ export function DirectorPage({
               <Button variant="ghost" onClick={() => reopen("assets")} disabled={!canStage("assets")}>
                 打回重开
               </Button>
-            </div>
-          </CardBody>
-        </Card>
+            </StageFooter>
+          </StageCard>
       )}
 
       <Modal
@@ -1077,13 +1098,11 @@ export function DirectorPage({
       />
 
       {stage === "shots" && (
-        <Card>
-          <CardBody>
-            <h2>分镜段</h2>
-            {streamPanel}
-            {project.shots.length === 0 ? (
-              <EmptyState title="还没有分镜段" description="点击「切分镜」。" />
-            ) : (
+        <StageCard icon={<Film size={15} />} title="分镜段" hint="段卡 · 镜头切分 · 环境声 / 音乐">
+          {streamPanel}
+          {project.shots.length === 0 ? (
+            <EmptyState title="还没有分镜段" description="点击「切分镜」。" />
+          ) : (
               <div className="director-stack">
                 {project.shots.map((shot: DirectorShot) => (
                   <div key={shot.index} className="wb-card">
@@ -1106,7 +1125,7 @@ export function DirectorPage({
                 ))}
               </div>
             )}
-            <div className="row gap-2">
+            <StageFooter>
               <Button
                 variant="primary"
                 loading={act.isPending}
@@ -1121,16 +1140,13 @@ export function DirectorPage({
               <Button variant="ghost" onClick={() => reopen("shots")} disabled={!canStage("shots")}>
                 打回重开
               </Button>
-            </div>
-          </CardBody>
-        </Card>
+            </StageFooter>
+          </StageCard>
       )}
 
       {stage === "compile" && (
-        <Card>
-          <CardBody>
-            <h2>H3 提示词</h2>
-            {project.shots.length === 0 ? (
+        <StageCard icon={<Wand2 size={15} />} title="H3 提示词" hint="逐段编译 · 可手改正文 · 编译前保留过期提示">
+          {project.shots.length === 0 ? (
               <EmptyState title="没有分镜段" description="先完成分镜。" />
             ) : (
               <div className="director-stack">
@@ -1186,53 +1202,54 @@ export function DirectorPage({
                 ))}
               </div>
             )}
-            <div className="row gap-2">
+            <StageFooter>
               <Button variant="primary" onClick={() => confirm("compile")} disabled={!canStage("compile")}>
                 确认提示词
               </Button>
               <Button variant="ghost" onClick={() => reopen("compile")} disabled={!canStage("compile")}>
                 打回重开
               </Button>
-            </div>
-          </CardBody>
-        </Card>
+            </StageFooter>
+          </StageCard>
       )}
 
       {stage === "render" && (
-        <Card>
-          <CardBody>
-            <div className="render-head">
-              <h2>渲染</h2>
-              <div className="render-combo">
-                <span className="render-combo-title">生成模型组合</span>
-                <span title={selectedRenderCheckpoint?.name || "默认主模型"}>
-                  <Badge tone="accent" className="render-combo-badge">
-                    {shortModelName(selectedRenderCheckpoint?.name || "默认主模型")}
+        <StageCard
+          icon={<Clapperboard size={15} />}
+          title="渲染"
+          hint="基础模型 · 分辨率 · SelfLift · 逐段状态"
+          headExtra={
+            <div className="render-combo">
+              <span className="render-combo-title">生成模型组合</span>
+              <span title={selectedRenderCheckpoint?.name || "默认主模型"}>
+                <Badge tone="accent" className="render-combo-badge">
+                  {shortModelName(selectedRenderCheckpoint?.name || "默认主模型")}
+                </Badge>
+              </span>
+              {(project.render.lora || renderFixed?.lora) && (
+                <span title={project.render.lora || renderFixed?.lora}>
+                  <Badge tone="neutral" className="render-combo-badge">
+                    LoRA {shortModelName(project.render.lora || renderFixed?.lora || "")}
                   </Badge>
                 </span>
-                {(project.render.lora || renderFixed?.lora) && (
-                  <span title={project.render.lora || renderFixed?.lora}>
-                    <Badge tone="neutral" className="render-combo-badge">
-                      LoRA {shortModelName(project.render.lora || renderFixed?.lora || "")}
-                    </Badge>
-                  </span>
-                )}
-                <Badge tone="neutral">
-                  {project.render.sampler || renderFixed?.sampler || "euler"} · {project.render.steps || renderFixed?.steps || 8} 步
-                </Badge>
-                <Badge tone="neutral">SelfLift {selfLift.enabled ? `${selfLift.scale}×` : "关闭"}</Badge>
-                <Badge tone="neutral">DiT {project.render.quantDit || renderFixed?.quantDit || "int8"}</Badge>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon={<BookOpen size={14} />}
-                  disabled={renderProfileQuery.isLoading}
-                  onClick={() => setRenderReadOpen(true)}
-                >
-                  必读
-                </Button>
-              </div>
+              )}
+              <Badge tone="neutral">
+                {project.render.sampler || renderFixed?.sampler || "euler"} · {project.render.steps || renderFixed?.steps || 8} 步
+              </Badge>
+              <Badge tone="neutral">SelfLift {selfLift.enabled ? `${selfLift.scale}×` : "关闭"}</Badge>
+              <Badge tone="neutral">DiT {project.render.quantDit || renderFixed?.quantDit || "int8"}</Badge>
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<BookOpen size={14} />}
+                disabled={renderProfileQuery.isLoading}
+                onClick={() => setRenderReadOpen(true)}
+              >
+                必读
+              </Button>
             </div>
+          }
+        >
             <div className="render-settings-row">
               <RenderSettings
                 project={project}
@@ -1240,7 +1257,8 @@ export function DirectorPage({
                 profile={renderProfile}
                 onSave={(patch) => call(() => api.directorRenderSettings(projectId, patch))}
               />
-              <div className="render-settings-actions">
+            </div>
+            <div className="render-settings-actions">
                 <Button
                   variant="primary"
                   icon={<Play size={14} />}
@@ -1267,7 +1285,6 @@ export function DirectorPage({
                 >
                   导出投喂包
                 </Button>
-              </div>
             </div>
             <div className="render-progress" aria-live="polite">
               <div className="render-progress-head">
@@ -1349,11 +1366,40 @@ export function DirectorPage({
                 </li>
               </ul>
             )}
-          </CardBody>
-        </Card>
+          </StageCard>
       )}
     </div>
   );
+}
+
+function StageCard({
+  icon,
+  title,
+  hint,
+  headExtra,
+  children,
+}: {
+  icon?: ReactNode;
+  title: ReactNode;
+  hint?: ReactNode;
+  headExtra?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className="wb-card director-stage-card">
+      <header className="wb-card-head">
+        {icon}
+        <h3>{title}</h3>
+        {hint && <span className="muted small">{hint}</span>}
+        {headExtra && <span className="director-stage-head-extra">{headExtra}</span>}
+      </header>
+      <div className="wb-card-body">{children}</div>
+    </section>
+  );
+}
+
+function StageFooter({ children }: { children: ReactNode }) {
+  return <div className="director-stage-footer">{children}</div>;
 }
 
 function StreamText({ text, placeholder }: { text: string; placeholder: string }) {
