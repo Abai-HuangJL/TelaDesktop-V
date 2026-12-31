@@ -11,6 +11,8 @@ export type Route =
   | { name: "audio-clone" }
   /** MV 工作台: song inputs → storyboard JSON → per-shot render → final MV. */
   | { name: "mv"; projectId: string }
+  /** 导演台: two entry chains → assets → shots → H3 prompts → per-shot render. */
+  | { name: "director"; projectId: string }
   | { name: "queue"; jobId: string }
   | { name: "library"; itemId: string }
   /** Assets page; `key === "downloads"` opens with the download centre focused. */
@@ -55,6 +57,7 @@ export function parseHash(hash: string): Route {
     // old bookmarks keep working; the group header itself is not a route.
     if (parts[1] === "minimal") return { name: "minimal" };
     if (parts[1] === "mv") return { name: "mv", projectId: parts[2] || "" };
+    if (parts[1] === "director") return { name: "director", projectId: parts[2] || "" };
     return { name: "generate" };
   }
   if (parts[0] === "queue") return { name: "queue", jobId: parts[1] || "" };
@@ -100,6 +103,13 @@ export const MV_HASH = "#/generate/mv";
 
 export function mvHash(projectId = ""): string {
   return projectId ? `${MV_HASH}/${projectId}` : MV_HASH;
+}
+
+/** 导演台 page (second-level under the 视频生成 group). */
+export const DIRECTOR_HASH = "#/generate/director";
+
+export function directorHash(projectId = ""): string {
+  return projectId ? `${DIRECTOR_HASH}/${projectId}` : DIRECTOR_HASH;
 }
 
 /** Canonical workbench hash; `#/generate` remains a legacy alias. */
@@ -196,6 +206,8 @@ export function rememberableHash(route: Route): string | null {
       return MINIMAL_HASH;
     case "mv":
       return MV_HASH;
+    case "director":
+      return DIRECTOR_HASH;
     case "audio-asr":
       return AUDIO_ASR_HASH;
     case "audio-clone":

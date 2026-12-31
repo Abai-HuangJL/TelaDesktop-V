@@ -16,6 +16,266 @@
 
 ---
 
+## 0.21.0 导演台（2026-12-28）
+
+> 新增「导演台」（`#/generate/director`，侧栏「视频生成 → 导演台」）：一句话创意 / 已有剧本两条链共用
+> 一条阶段流水线 `g0 → outline → script → assets → shots → compile → render`，末尾可导出投喂包。
+> 新模块：`app/director.py`（`DirectorStore` + 项目 / 资产 / 渲染归一化）、`app/director_prompt.py`
+> （阶段契约 / JSON 解析 / 编译 brief / 投喂包文本）、`app/director_lint.py`（阻断子集机检）、
+> `app/directorspec.py`（`build_asset_spec` / `build_asset_upscale_spec` / `build_shot_spec`）、
+> `app/directorservice.py`（阶段门 / 资产出图线程 / 渲染线程 / 导出）。`PromptService.generate_director_stage()`
+> 复用现有 `_lock` / `_cancel` / `_require_provider` / `_chat` 单飞；`prompt_h3.build_messages(..., extra_system=...)`；
+> `mvmedia.trim_shot(..., audio_segment=None)` / `concat_shots(..., keep_audio=True)`；`app/paths.py` 的
+> `director_dir()` / `director_skill_dir()`，`app/config.py` 的 `director` 段；`app/server.py` 的 23 条
+> `/api/director/*` 路由 + `DirectorError` 映射 + `director.state` SSE；前端 `DirectorHome.tsx` / `Director.tsx`
+> + 路由 / 侧栏 / SSE / `api.ts` / `types.ts`。
+>
+> 资产：三清单 → 资产清单（`role ∈ character/scene/prop/frame`、`slot` 1..9 连续、超出降级 `textOnly`）；
+> 资产图 Ideogram 4.6 **纯文生图**（`refs=[]`）→ 自动 RelayVSR ×2；帧锚图可在资产表新增。分镜段 4–15 s，
+> 逐段 `ref2va-multi`（refs 按槽位全挂、`audio=generate`），默认 `0.5 MP` + SelfLift ×2（可改、可关闭）；
+> 截帧保留内嵌音轨，`concat_shots(keep_audio=True)` 合成带音轨成片。投喂包三件套
+> （`段NN_时长_标题.txt` / `图槽表.md` / `清单.json`）到 `<output>/director/<id>/feed/`。
+> `forest-laoli-h3` v3.3.1（MIT，commit `b7618696e8fa699585842a0aeead87c64207fdaa`）随包分发到
+> `resources/skills/forest-laoli-h3/`（含 `LICENSE` / `README.md` / `SOURCE.md` 逐文件 SHA256），
+> 另有自写 `resources/skills/director-contract/` 兜底；`director.skillDir` 可覆盖。
+>
+> 用法：`#/generate/director` 新建（入口 / 标题 / 一句话创意或剧本 / G0 锁卡）→ 阶段工作台：
+> 锁卡 → 大纲 → 剧本（链 2 体检默认跑、可跳过留痕）→ 资产（抽取 / 生成全部图 / 单张重出 / 帧锚 / 确认）
+> → 分镜（切分镜 / 段卡）→ 提示词（逐段编译 / 手改）→ 渲染（参数、开始 / 停止 / 重跑首段 / 重新合成 /
+> 重置 / 导出投喂包）。模型配置复用提示词助手；缺 Ideogram / RelayVSR 时资产阶段阻断并给提示。
+>
+> 测试：`tests/test_director_store.py`、`test_director_prompt.py`、`test_director_lint.py`、
+> `test_directorspec.py`、`test_directorservice.py`、`test_director_skill.py`、`test_prompts_director.py`、
+> `test_api_director.py`、`test_paths.py`、`test_config.py`，以及 `test_prompt_h3.py` / `test_mvmedia.py` /
+> `test_route_targets.py` 的追加。`pytest`（全量）**1660 passed**（含真机验收修复新增的 10 条回归）；`tsc --noEmit` 0 error；
+> `pnpm build` 通过（1809 modules，bundle `index-BA4cXyv2.js` 1,029.01 kB / `index-BEw5Ahq_.css` 138.98 kB）；
+> `python -m app.main --smoke-test` 通过（`version 0.21.0`，本会话用 `TELA_DATA_DIR=.tmp\smoke-data`）。
+> 已执行 `build.ps1 -Version 0.21.0` 完整打包（见下方构建记录）；**未发布** GitHub Release。
+>
+> 文件：`app/director.py`、`app/director_prompt.py`、`app/director_lint.py`、`app/directorspec.py`、
+> `app/directorservice.py`、`app/prompt_h3.py`、`app/prompts.py`、`app/mvmedia.py`、`app/paths.py`、
+> `app/config.py`、`app/server.py`、`web/src/pages/Director.tsx`、`web/src/pages/DirectorHome.tsx`、
+> `web/src/lib/router.ts`、`web/src/lib/api.ts`、`web/src/lib/types.ts`、`web/src/lib/useEvents.ts`、
+> `web/src/App.tsx`、`web/src/components/Sidebar.tsx`、`web/src/styles.css`、`resources/skills/forest-laoli-h3/`、
+> `resources/skills/director-contract/`，以及测试与文档。
+>
+> **真机验收（2026-12-28，RTX 5090）**：tela 0.6.1 外部引擎（`F:\Workspace\tela-windows-x86_64-cu134-0.6.1\bin`，
+> 通过 `--engine-dir` / `EngineManager(external_dir=…)`）；模型主根 `F:\Workspace\tela-models` +
+> ComfyUI 只读根 `E:\Workspace\ComfyUI\models`（Ideogram 4.6 bf16、Qwen3-VL-8B、Flux.2 VAE）；
+> 提示词助手走**本地 llama.cpp + Qwen3.5-9B Q5_K_XL**（`ctxSize=32768`，未设云端 Key）；
+> 数据目录 `.tmp\director-accept`，输出 `.tmp\director-accept\output`。用应用自己的
+> `AppContext` + `TestClient` 走 HTTP 面（`create_app` / `DirectorService` / 真 `JobRunner`），
+> 链 2（已有剧本）项目 `dr-20261228-204545-899-001`《门后的灯》。验收时为了缩短渲染，
+> **手工把分镜从 4 段裁成 2 段、并把两段正文改到词数预算内**（见下方人工步骤），这是测试数据准备，
+> 不属于代码路径。
+>
+> 结果：script 阶段 13–20 s、`scriptCheck.status=done`；assets 抽出 4 个资产
+> （2 帧锚 + 角色 + 场景）；Ideogram 4.6 4 张全部成功（bf16 + Qwen3-VL-8B 绝对路径编码器），
+> RelayVSR ×2 后 2112×3776（7.97 MP，帧锚 / 场景）与 3264×2432（7.94 MP，角色 4:3）；
+> shots 切分 32 s；compile 每段 27 s 左右（一次带 lint 驱动重试）；validate 0 block
+> （warn：两段正文 78 / 91 词 > 70）。渲染：`ref2va-multi` + `Minimax-h3_Singularity_ref2va_v3_int8`
+> + `pika_h3_..._ref2va` LoRA，0.5 MP + SelfLift `5+3 / 2×`，段 1（6 s，生成 175 帧 / 保留 144 帧）、
+> 段 2（8 s，生成 226 帧 / 保留 192 帧）；截帧均保留 H3 内嵌音轨（AAC），
+> `concat_shots(keep_audio=True)` 合成 1088×1856 / 24 fps / 337 帧 / 14.04 s / AAC 的
+> `final\门后的灯.mp4`（7.92 MB）。投喂包导出 4 个文件（2 段 txt + 图槽表 + 清单），
+> `清单.json` 的 `resolution` 修正后为 `1088x1856`。6 s 段 H3 渲染约 7 分钟（首次），
+> 8 s 段在同一进程内更快；整轮验收用时约 40 分钟（含 LLM 阶段与出图）。
+>
+> **真机验收发现并修复（提交 `fix(director): 真机验收修复…`）**：
+> 1. `DirectorService.generate_stage` 没把 `stage` 写进 payload → 所有 LLM 阶段报
+>    「未知的导演阶段」；补 `stage` 并加回归。
+> 2. 链 2 剧本阶段模型未返回 `check` 时 `scriptCheck` 永远 idle；现在默认落
+>    `{status: done, by: llm, issues: []}`。
+> 3. 资产阶段模型用 `characters/scenes/props` 分桶或裸数组返回时被当成空；现兼容分桶 / 裸数组，
+>    并在空资产时给出 `DIRECTOR_ASSETS_EMPTY`（此前 0 defects 却 0 资产，阶段误判成功）。
+> 4. `build_asset_spec` 不选 Ideogram checkpoint / Qwen3-VL-8B 文本编码器 → 实跑报
+>    `JOB_TEXT_ENCODER_MISSING`（模型位于 ComfyUI `text_encoders/qwen/` 子目录，不会被自动发现）；
+>    现在从扫描目录取 `ideogram4` 与 `qwen3vl_8b` 条目传绝对路径。
+> 5. `AppContext` 没有把 `ideogram_ready` / `upscaler_provider` 接给 `DirectorService` →
+>    `DIRECTOR_IDEOGRAM_UNAVAILABLE` 且超分回调为空（`/api/director/options` 却显示 ready）；
+>    现在两个回调都从 `models.scan()` 推导，并加 API 测试。
+> 6. `start_assets` 不把 assets 阶段置 running；失败资产每轮都被当成 pending 无限重试；
+>    现在只处理 `pending`（启动时把遗留 `rendering` 复位），任一失败则阶段 `failed`。
+> 7. PATCH 资产 / 空间会把上游 `script` 也标 stale；现按最早受影响阶段分级，
+>    只把该阶段置 `ready`、下游置 `stale`。
+> 8. 编译路径把 `prompt_h3.finalize` 返回的字符串 defects 传给
+>    `repair_instruction`（按 dict 取 `.get`）→ `AttributeError`；修复为兼容字符串并区分
+>    JSON / 纯提示词的修复措辞。
+> 9. `director_lint` 只认「独占一行」的字段头（编译输出是 `subject_definitions: …` 行内形式）、
+>    把 `[Shot 1]` 前的引子句误判为「首镜带前置文字」、词数按整段正文而非按镜统计；
+>    现在兼容行内头、按镜统计（>100 block / >70 warn）、新增 `At 0.0s` 非 `MM:SS.mmm`
+>    时间戳拦截。
+> 10. 编译重试只看 `prompt_h3` defects，过长的正文直到确认阶段才被机检拦下；
+>     现在把 `director_lint` 的 block 项并入编译重试。
+> 11. 引擎原始产物与 trim 目标共用 `shots/shot_00N.mp4`，ffmpeg 读写同一文件失败；
+>     现在引擎写 `raw/`、截帧写 `shots/`，并捕获 trim 异常把该段标 failed（不再让整条线程崩）。
+> 12. 投喂包 `清单.json` 的 `resolution` 写死 `720P`；现按 `dimensions_for(aspect, megapixels)`
+>     × SelfLift 倍率算出实际尺寸。
+>
+> **人工步骤（仅测试数据）**：分镜由 4 段裁为 2 段（`shots = shots[:2]`）；两段正文由
+> 102 / 142 词手工压到 78 / 91 词以通过 H3 单镜 ≤100 词硬门。说明本地 9B 模型倾向于写
+> 超长镜行，编译阶段的 lint 驱动重试最多 3 次仍可能略超预算，需要用户在提示词阶段手动精简
+> （与设计「提示词可编辑」一致）。
+>
+> 未做：4 段全量渲染、链 1（一句话创意）真机全链（本次走链 2；链 1 的 outline 阶段仅在
+> 单元测试与本地 LLM 冒烟中覆盖）。
+>
+> **分段帧数逻辑调整（2026-12-28，同版本）**：导演台不再复用 `mv.shot_frames`。渲染帧数改由
+> 实际时长直接计算：`directorspec.render_frames(durationS)` = `round(24 × durationS)` 向上吸到 H3
+> `5+17k` 网格（**不用** MV 的 `floor(duration)+1` 秒生成，也不再有 `ceil` 风格的独立保留帧目标）。
+> **引擎实际产出的网格帧数就是成片帧数**：`generationFrames` / `keepFrames` 同值，`trim_shot` 的
+> `keep_frames` 也传这个值，不再截回 `round(duration*24)`。效果示例：6 s 段渲染/成片 **158 帧**
+> （6.583 s，旧为 175 帧生成、144 帧保留）、8 s 段 **192 帧**（8.0 s，旧为 226 / 192）、
+> 7 s 段 **175 帧**（7.292 s，旧为 192 / 168）；成片时长 = 各段网格帧之和 / 24。
+> 上文真机验收记录的 175 / 226 帧与 14.04 s 成片为调整前数据。引擎原始产物仍写 `raw/`，截帧写 `shots/`。
+> 测试：`test_directorspec.py` 的 `test_director_frames_follow_the_actual_duration`（6 / 6.5 / 7 / 8 s），
+> `test_directorservice.py` 断言 spec frames 与 `generationFrames` / `keepFrames` 同值；全量 **1661 passed**。
+>
+> **构建记录（2026-12-28，`0.21.0`，UI / 流式 / 思考强度改动后重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0`
+> 完整流水线通过（直接 `.\build.ps1` 被 PowerShell 执行策略 `AuthorizationManager check failed` 拦截；当前 shell
+> 没有 `pwsh`）。步骤：版本校验（app / web / 安装包一致）→ `build\version_info.txt` → 前端 → PyInstaller
+> （`dist\TelaDesktop` 47.7 MB）→ `--smoke-test`（HTTP 健康检查通过，pid 19128，引擎未激活 / installable，
+> RTX 5090 / 驱动 621.47）→ NSIS。产物：
+> `dist\TelaDesktop-Setup-0.21.0.exe` **24,419,831 B**，SHA256
+> `BFDAAF30155213C36C19691EC1032413FCB57459C2E1DAB7C49197A5BEDDF9ED`，FileVersion/ProductVersion `0.21.0`；
+> 发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希；`dist\` 仅留安装包（免安装目录已按脚本移除）。
+> `build.ps1` / `installer\installer.nsi` 的 UTF-8 BOM 复核仍在（`EF BB BF`）。**未发布** GitHub Release。
+>
+> **构建记录（2026-12-29，`0.21.0`，成片输出位置与产物路径操作后重打包）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Version 0.21.0` 完整流水线通过（前端、PyInstaller 47.7 MB、冒烟、NSIS）；冒烟健康检查通过（引擎未激活 / installable，RTX 5090 / 驱动 621.47）。产物：`dist\TelaDesktop-Setup-0.21.0.exe` **24,439,104 B**，SHA256 `0132F2B3F697F83C48292E73F87DF76DAF4E5727C3F5A9A5F916F37ED0A508A4`，FileVersion/ProductVersion `0.21.0`；发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.0.exe` 同大小同哈希。
+>
+> **UI/UX 优化与大纲流式（2026-12-28，同版本）**：按 `ui-ux-pro-max` 做了一轮导演台视觉 / 交互重构：
+> 创建页入口改为 100% 等宽分段选项卡（`role=tablist`）；「一句话创意」升级为多行 `textarea`；
+> 移除创建表单里的画幅 / 时长档 / 画风，统一在 G0 锁卡设置（创建页信息条解释原因）；
+> 最近项目整行可点击（标题 / 入口 / 资产数 / 段数 / 更新时间 + hover / focus-visible），删除按钮独立；
+> 阶段导航改为带序号 / 对勾与箭头的 7 步轨道，状态改为高对比药丸（底色 + 边框 + 圆点 + 文字，
+> 与阶段名 4px 间距）；大纲阶段新增双栏流式面板（思考过程 / 生成结果 + 耗时 + 失败重试）。
+>
+> 流式链路：`llm_common.read_chat_stream` 解析 OpenAI 兼容 SSE（非流式 JSON 回退），
+> `LlmCloud.chat` / `LlamaServer.chat` 增加 `on_delta`（local 走 `_post_chat_stream`，保留空内容时
+> 关思考重试）；`prompt_h3` / 导演阶段复用它。`PromptService.generate_director_stage` 为 outline 发
+> `director.stream`（`start/phase/reasoning/content/done/error`），`director.state` 保持；前端新增
+> `stores/director.ts` + `useEvents.ts` 订阅，流状态跨阶段切换保留。`POST …/outline` 的 `thinking`
+> 扩展为项目级 `llm.thinking: off|low|medium|high`（默认 `off`，PATCH 持久化；全部 LLM 阶段生效，
+> 各阶段 body 可带同名覆盖）。本地：`off` → `enable_thinking=false` + `reasoning_effort=none`
+> （并移除预算）；低/中/高 → `enable_thinking=true` + `reasoning_budget_tokens` 1024/4096/8192
+> （且不超过阶段 token 上限一半）；云端：`reasoning_effort`（`off` → `none`）并同时尝试
+> `enable_thinking` / `chat_template_kwargs.enable_thinking`，端点 400/422 时先丢弃模板开关、
+> 再丢弃 `reasoning_effort` 重试。项目页头部的「思考强度」下拉修改它，不触发阶段 `stale`。
+> 实测（本地 Qwen3.5-9B）：关闭时首个 content 增量 10.6 s、done 14.8 s、916 字符；低档（预算 1024）
+> 23.9 s、推理 4,092 字符；无预算高档约 128 s、推理 67,780 字符，因此默认关闭。
+>
+> **思考强度修正与终止生成（2026-12-28，同版本）**：用户反馈关闭思考仍展示思考过程，且需要手动终止。
+> 前端流事件 `start` 现带实际 `thinking`，选择关闭时左栏标题改为「阶段进度」并折叠推理；若端点仍返回
+> 推理，折叠并提示端点未接受关闭设置。后端补强关闭信号：本地同时发 `enable_thinking=false` +
+> `reasoning_effort=none`；云端同时发 `reasoning_effort=none` + `enable_thinking` + 模板开关，
+> 400/422 时先丢弃模板开关、再丢弃 `reasoning_effort` 重试。新增 `POST …/llm/cancel` 与
+> `DirectorService.cancel_llm()`：仅在本项目有 running 的 LLM 阶段且 `PromptService.busy` 时取消；
+> 阶段恢复为此前状态而非 `failed`，页头在 outline/script/shots/compile 运行中显示「终止生成」。
+> 真实本地模型取消测试：5 s 后调用取消，约 5.7 s 返回 `LLM_CANCELLED`；关闭状态测试仍为 0 推理字符。
+> 用无头 Chrome + CDP 对创建页、阶段页与生成中状态截图复核（`.tmp/director-home.png` /
+> `director-project.png` / `director-stream.png`，不入库）。测试新增 `tests/test_llm_stream.py`
+> （SSE 解析 / 非流式回退 / 大纲流事件顺序 / 思考强度归一化）与本地思维预算、关闭信号、云端
+> 多级回退、项目级 `llm` 持久化、取消恢复阶段状态测试，全量 **1670 passed**；`pnpm build` 通过
+> （1810 modules，`index-BC8OMBTt.js` 1,037.23 kB / `index-CQLOzmEK.css` 147.16 kB）。
+>
+> **导演台继续完善（2026-12-29，分支 `feat/director-polish`）**：① 项目页新增「当前模型服务」条：
+> 复用 `GET /api/llm`（每 4 s 刷新）显示本地 llama.cpp / 云端 OpenAI 兼容 / 未启用、模型名、运行状态
+> （未启动 / 启动中 / 运行中 / 启动失败 / 切换模型需重启 / 已配置 / 缺少 API Key）与本地端口或云端主机；
+> 「更换模型」跳设置 → 提示词助手。② 大纲结果改为 `components/director/OutlineView.tsx` 卡片：
+> 一句话故事、分集卡片（集数 / 本集功能 / 开场 3 秒 / 钩子 / 付费卡点 / 结尾悬念 / 本集梗概）、空间锚点
+> 建议（固定物 / 人物站位 / 方位 / 门与开合状态），不再 `pre` 展示 JSON。③ 核对黄色警告：已确认当前
+> 安装配置使用本地 llama.cpp + `Inkling-2-Mini-UD-Q4_K_XL`，旧请求在 `enable_thinking=false` +
+> `reasoning_effort=none` 下仍返回 662 字符推理，因此“模型仍返回了推理内容”的事实判断成立；但旧提示
+> “可换用本地模型 llama.cpp”不准确（本来就在本地）。实测该模板还要求 `reasoning_budget_tokens=0`：
+> 同样的关闭请求加预算 0 后推理 0 字符、内容 54 字符，而不加预算时推理 1,461 字符；因此本地关闭改为
+> 始终发送预算 0（不再移除预算），并同步修改警告文案为按实际模型服务说明，不再误导切换通道。
+> ④ 剧本阶段接入 `director.stream`：链 1「生成剧本」与链 2「剧本体检」都在生成时显示双栏流式面板，
+> 右栏实时输出 JSON；`generate_director_stage` / `_run_director_json` 的流式阶段扩展为 outline + script，
+> 完成消息按阶段输出「大纲生成完成 / 剧本生成完成」，链 2 标题为「正在体检剧本 / 剧本体检完成」；
+> SSE 阶段校验不变（`stage="script"`）。
+> ⑤ 剧本结构与卡片：用户提供的生成结果只有 `segments`、`episodes: []`，没有场次正文，属于**不合格剧本**；
+> 根因是 `_normalize_script` 仅在 episodes / segments 同时为空时报缺陷，只有 segments 时被接受。
+> 现要求二者非空、每集有场次、每场正文非空、段时长 4–15 s 且 `episode`/`scene` 指向已存在场次；
+> 不合格进入修复，最多 3 次后抛出 `DIRECTOR_STAGE_FAILED`，不落盘残缺剧本；提示词明确两个数组都必填。
+> 前端新增 `components/director/ScriptView.tsx`：分集剧本（第 N 场 / 标题 / 冲突 / 保留换行的正文）+
+> 分镜段卡片（集场 / 功能 / 时长 / 钩子）+ 缺失提示，替换原始 JSON；同步检查其余阶段，导演台已无
+> `JSON.stringify` 的原始展示（资产表、分镜表、编译卡片原本已是结构化 UI）。
+> ⑥ 本地模型循环与「第二次生成」失败：用户报告复现为 Inkling 按旧提示把 `scenes[].text` 写成
+> `【场】` 元数据 + 反复重复同一组台词，直到 16384 tokens（`finish_reason=length`）；随后
+> `Local.chat` 在关闭思考、无推理时仍自动重发同一请求，又多耗约 2 分钟并再次为空。修复：
+> ① 剧本提示限制每场 1–3 句台词、中文 ≤200 字、每集 1–2 场、覆盖大纲每一集、禁止重复循环；
+> ② `Local.chat` 只在 thinking=true 时做关闭思考重试（关闭思考且无推理时不再重发）；
+> ③ 大纲/剧本遇截断或非 JSON 时丢弃坏答案，用 `compact_retry_instruction` 从基础消息重试，
+> 不再把被截断的长答案拼进下一轮上下文。真机复测（Inkling-2-Mini、ctx 65536）：
+> `generate_director_stage` **attempts=1**、4 集 / 8 段、`defects=[]`；单独截断测试
+> 798–873 tokens / 8.8–9.5 s，旧版同一提示会跑到 16384 tokens。全量 **1675 passed**
+> （新增 `test_script_streams_phase_content_and_done`、
+> `test_script_rejects_segments_without_episodes`、
+> `test_parse_script_requires_episodes_scenes_and_referenced_segments`、
+> `test_script_retries_compact_after_truncated_json`、
+> `test_chat_empty_with_thinking_off_does_not_retry`）。
+> ⑦ 终止生成无效：先真机验证 `PromptService.cancel()` 可让流式剧本请求在 3.0 s 内抛
+> `LLM_CANCELLED`、llama-server 日志出现 `cancel task` 并 `stop processing`。进一步定位到真正
+> 问题：`Local.chat` / `CloudProvider.chat` 只在有 `on_delta` 时才流式，非流式 HTTP 响应要等整段
+> 生成结束才交付，期间不会检查取消标记；分镜 / 编译等不显示流式 UI 的阶段因此点「终止生成」后模型
+> 仍继续跑。修复：带 `cancel` 令牌时本地与云端都强制走流式（即使不向前端展示内容），并在发起请求前、
+> 每次重试前、每行 SSE 前检查取消；取消后不再进入下一次修复。`test_chat_cancel_streams_so_it_stops_before_full_answer`
+> 覆盖「请求中途取消立即抛 `LLM_CANCELLED`」。全量 **1676 passed**。
+> ⑧ 资产阶段优化：复现资产抽取失败，根因是 `textOnly` 文字档被校验成缺 `prompt`（以及缺角色
+> `seed`），触发“修复”重试，模型随后把追加了坏答案的上下文改成 16,384 tokens 循环，最终空答；
+> 实际首轮输出本身可用。修复：`normalize_assets` 保留显式 `textOnly`（不占图槽、`status=text-only`），
+> 校验跳过文字档的 prompt / seed；模型漏写 `textOnly` 但已给出 `prompt:null` 与
+> `usage:"文字档兜底"` 时，`asset_is_text_only()` 会按文字档推断，避免再次触发修复循环。资产抽取接入 `director.stream` 流式并复用截断紧凑重试；
+> 资产阶段三次仍有缺陷时返回 `DIRECTOR_STAGE_FAILED`，不落盘半成品。真机复测（Inkling-2-Mini，
+> 关闭思考）：`generate_director_stage` **attempts=1**、7 个资产、`defects=[]`、
+> `reasoning_events=0`（关闭思考预算 0 生效）。分步出图：`gen_stage` 只产出资产与提示词，
+> `POST …/assets/{assetId}/regenerate` 现在会调用 `start_assets(project_id, asset_id)` 只启动该图；
+> 资产表行内按钮为「生成 / 重出」，「生成全部图」处理 pending 与 failed；「新增帧锚图」改为弹窗（触发按钮
+> 位于「生成全部图」后），出图提示词改多行 textarea；`start_assets` 在用户新一次「生成全部图」时会把
+> `failed` 图槽重新置为 pending 再跑一次（同一轮内失败仍不循环重试）。全量 **1682 passed**（新增文字档
+> normalize / parse、漏写 `textOnly` 推断、单图生成、资产流式、失败资产重新发起等 6 条回归测试）。
+> ⑨ 资产预览：资产表已出图缩略图改为可点击按钮，打开全屏居中的大图预览（遮罩关闭、Esc、右上角关闭，
+> 底部显示角色与名称）；复用 Radix Dialog，新增 `ImageLightbox` 与 `.lightbox-*` / `.asset-thumb-btn` 样式。
+> ⑩ 阶段确认自动前进：`confirm()` 成功后按 `g0 → outline → script → assets → shots → compile → render`
+> 映射切换到下一阶段（确认锁卡 / 确认并继续 / 确认提示词均适用）；确认失败时停留在当前阶段。
+> 预览验证：大纲页点「确认并继续」后当前阶段切换为「剧本」。
+> ⑪ 分镜阶段修复：首轮分镜输出实际完整（4 段），但模型把台词的 `speaker` 写成资产名称
+> （「老人」「小孩」），校验按 id 比对报 `DIRECTOR_SHOT_SPEAKER_UNKNOWN`，随后进入修复；
+> 追加坏答案的第二轮输出达到 16,384 tokens 并空答，阶段失败。现在 `subjectIds` / `anchorIds` /
+> `speaker` 同时接受资产 `id` 与名称，名称会映射回 id；`shots` 接入 `director.stream` 流式输出
+> （正在切分镜 / 分镜已切分 / 分镜切分失败）并接入关闭思考的预算 0 与取消令牌。真机复测：
+> `attempts=1`、4 段、`defects=[]`、`reasoning_events=0`。全量 **1683 passed**（新增分镜名称映射测试）。
+> ⑫ H3 提示词编译修复：首轮编译输出完整但触发两个问题——`retention_analysis` 校验错误要求
+> `<Picture N>`（H3 六段式实际用 `<Subject N> (image)`），以及单镜 127 词被 `D_LINT_WORDS` 判为阻断；
+> 编译循环因此追加坏答案重写，第二轮本地模型生成 16,384 tokens 后空答。现在 retention 校验按
+> `<Subject N>` 比对；单镜超过 100 词改为警告、超过 160 词才阻断；编译修复改为基于原始消息重试
+> （不追加坏答案），修复轮次空答时保留最佳首稿而不是抛错。真机复测：首次编译即成功，
+> `defects=[]`、`warnings=[]`，单镜 127 词保留为警告。全量 **1686 passed**
+> （新增 retention Subject、长镜头警告、修复失败保留首稿 3 条测试）。
+> ⑬ 渲染阶段布局优化：分辨率标签与下拉改为同一行（`render-resolution`）；分辨率和
+> SelfLift / 输出尺寸放到左侧，渲染操作按钮组移到同一行右侧（`render-settings-row` /
+> `render-settings-actions`），窄屏可换行但按钮组始终右对齐。
+> ⑭ 渲染阶段模型组合：参考极简生成，在渲染卡片标题右增加「生成模型组合」徽章组（基础模型、
+> LoRA、采样器/步数、SelfLift、DiT 精度）和「必读」入口；必读弹窗复用 `ModelReadDialog`，
+> 展示默认参数、依赖模型与目录结构。渲染设置新增「基础模型」下拉，复用
+> `/api/minimal/profile?mode=ref2va-multi&checkpoint=…` 获取可选 checkpoint，切换后通过
+> `directorRenderSettings` 写入 `render.checkpoint`；其余渲染参数保持现有固定组合。
+> ⑮ 渲染阶段布局与结果预览：基础模型、分辨率等表单项改为撑满整行，渲染按钮组另起一行左对齐；
+> 成片存在时在渲染卡片内嵌 `<video>` 预览（沿用 `api.mediaUrl`，支持播放控件，按 `updatedAt` 刷新），
+> 同时保留下方成片路径与投喂包目录。
+> ⑯ 渲染参数切换修复：`director/render-settings` 路由调用 `normalize_render` 但 `app.server` 未导入该符号，
+> 导致切换基础模型、分辨率、关闭 SelfLift 时全部报 `name 'normalize_render' is not defined`。补齐从
+> `app.director` 导入，并新增回归测试 `test_director_render_settings_patch_normalizes`；全量 **1687 passed**。
+> ⑰ 渲染状态与进度展示：渲染卡片新增状态条、整体进度条与逐段状态/错误列表；按 `render` 阶段与
+> 分镜状态计算“第 N 段渲染中 / 正在合成成片 / 渲染失败 / 已停止 / 渲染完成”，并通过当前渲染分镜的
+> `jobId` 每秒读取任务进度（`phase` / `pct`）拼进整体进度，渲染中实时刷新。
+> ⑱ 投喂包导出反馈：导出按钮改为独立 mutation，点击后显示 loading，成功时弹出“投喂包已导出”
+> 并显示文件数 / 目录，同时自动定位到投喂包文件夹；失败时明确提示错误。
+> ⑲ 渲染产物输出位置与路径操作：成片 / 合成中间文件固定写入
+> `<output>/director/<projectId>/final/`，跨卷时用 `shutil.copy2` 而不是会失败的 `Path.replace`；
+> 启动 `reconcile()` 会把旧项目落在数据目录的成片迁回 `tela-output/director/<projectId>/final/`；
+> 渲染界面成片与投喂包路径改为任务详情同款产物行，路径末尾提供「路径」复制和「定位」按钮。
+
 ## 0.20.1 音色克隆与音频工作台（2026-12-30）
 
 > 版本号自 0.20.0 起未变（`0.20.0 -> 0.20.1`），本版是音频侧的一次集中交付：

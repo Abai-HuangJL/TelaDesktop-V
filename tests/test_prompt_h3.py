@@ -201,6 +201,41 @@ def test_defects_flag_structural_problems() -> None:
     assert not prompt_h3.is_critical_warning("配音提示词偏长；1-3 句声音描述通常就够")
 
 
+def test_ref2va_retention_analysis_uses_subject_labels() -> None:
+    text = """subject_definitions:
+<Picture 1> is the runner. <Subject 1> is the runner in <Picture 1>.
+summary:
+reference generation — A runner opens an umbrella.
+retention_analysis:
+<Subject 1> (image): fully_preserved — face and coat retained.
+detailed_description:
+[Shot 1] The runner opens the umbrella, the camera holds still.
+overall_soundscape:
+Rain on glass.
+non_diegetic_music:
+N/A"""
+    _missing, warnings = prompt_h3.validate_prompt(
+        text,
+        target="Ref2VA",
+        seconds=8,
+        shots=1,
+        labels=[{"label": "<Picture 1>"}],
+        output_language="en",
+    )
+    assert not any("retention_analysis" in item for item in warnings)
+
+    bad = text.replace("<Subject 1> (image)", "<Subject 2> (image)")
+    _missing, bad_warnings = prompt_h3.validate_prompt(
+        bad,
+        target="Ref2VA",
+        seconds=8,
+        shots=1,
+        labels=[{"label": "<Picture 1>"}],
+        output_language="en",
+    )
+    assert "retention_analysis 未提到 <Subject 1>" in bad_warnings
+
+
 def test_numbered_and_bracketed_headers_are_accepted() -> None:
     numbered = (
         "1. integrated multimodal description: [Shot 1] A cat sits by the window.\n\n"
@@ -227,3 +262,24 @@ def test_context_budget() -> None:
     guide = "x" * 4000
     assert prompt_h3.fits_context(system=guide, brief="short", max_tokens=512, ctx=16384)
     assert not prompt_h3.fits_context(system=guide, brief="short", max_tokens=4096, ctx=2048)
+
+
+def test_build_messages_appends_extra_system_before_language_override() -> None:
+    from app.prompt_h3 import build_messages
+
+    spec = {"mode": "ref2va-multi", "refs": [{"kind": "image", "path": "D:/a.png", "name": "顾深"}]}
+    messages = build_messages(
+        "Ref2VA", spec, "brief", "draft", seconds=8, shots=2, extra_system="DIRECTOR CONTRACT"
+    )
+    system = messages[0]["content"]
+    assert system.rstrip().endswith("DIRECTOR CONTRACT")
+    assert system.count("DIRECTOR CONTRACT") == 1
+
+
+def test_build_messages_without_extra_system_is_unchanged() -> None:
+    from app.prompt_h3 import build_messages
+
+    spec = {"mode": "ref2va-multi", "refs": [{"kind": "image", "path": "D:/a.png", "name": "顾深"}]}
+    a = build_messages("Ref2VA", spec, "brief", "draft", seconds=8, shots=2)
+    b = build_messages("Ref2VA", spec, "brief", "draft", seconds=8, shots=2, extra_system="")
+    assert a == b

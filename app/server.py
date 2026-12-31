@@ -93,6 +93,9 @@ from .modelprefs import ModelPrefs, ModelPrefsError
 from .mv import MvError, MvStore
 from .mv_prompt import MvPromptError, lyrics_have_timeline, validate_shot_prompt
 from .mvservice import MvService
+from . import director_lint
+from .director import DirectorError, DirectorStore, normalize_assets, normalize_g0, normalize_llm, normalize_render
+from .directorservice import DirectorService
 from .modelfiles import (
     ModelFileError,
     cache_stats,
@@ -384,6 +387,63 @@ class MvPromptValidatePayload(BaseModel):
     lyrics: str = ""
 
 
+class DirectorProjectPayload(BaseModel):
+    entry: str = "idea"
+    title: str = ""
+    idea: str = ""
+    script: str = ""
+    g0: dict[str, Any] = Field(default_factory=dict)
+
+
+class DirectorPatchPayload(BaseModel):
+    title: str | None = None
+    g0: dict[str, Any] | None = None
+    space: dict[str, Any] | None = None
+    inputs: dict[str, Any] | None = None
+    assets: dict[str, Any] | None = None
+    llm: dict[str, Any] | None = None
+
+
+class DirectorStagePayload(BaseModel):
+    shotIndex: int = 0
+    onlyIndex: int = 0
+    compact: bool = False
+
+    model_config = {"extra": "allow"}
+
+
+class DirectorAssetActionPayload(BaseModel):
+    seed: Any = None
+    prompt: str | None = None
+
+
+class DirectorAssetVoicePayload(BaseModel):
+    path: str = ""
+
+
+class DirectorShotPatchPayload(BaseModel):
+    title: str | None = None
+    durationS: float | None = None
+    cuts: list[Any] | None = None
+    ambient: str | None = None
+    music: str | None = None
+    seam: str | None = None
+    promptText: str | None = None
+
+    model_config = {"extra": "allow"}
+
+
+class DirectorRenderSettingsPayload(BaseModel):
+    checkpoint: str | None = None
+    quantDit: str | None = None
+    aspect: str | None = None
+    megapixels: float | None = None
+    lora: str | None = None
+    sampler: str | None = None
+    steps: int | None = None
+    selfLift: dict[str, Any] | None = None
+
+
 class RefModPayload(SpecPayload):
     title: str = ""
     overwrite: bool = False
@@ -540,6 +600,19 @@ def _guard_llm_model_switch(ctx: Any, patch: dict[str, Any]) -> None:
 
 
 def _status_for(code: str) -> int:
+    if code.startswith("DIRECTOR_"):
+        if code in {
+            "DIRECTOR_BUSY",
+            "DIRECTOR_LLM_BUSY",
+            "DIRECTOR_RENDER_LOCKED",
+            "DIRECTOR_CANCELLED",
+        }:
+            return 409
+        if code in {"DIRECTOR_NOT_FOUND", "DIRECTOR_SHOT_NOT_FOUND", "DIRECTOR_ASSET_NOT_FOUND"}:
+            return 404
+        if code in {"DIRECTOR_FFMPEG_FAILED", "DIRECTOR_FFMPEG_TIMEOUT"}:
+            return 502
+        return 400
     if code.startswith("MV_"):
         if code in {"MV_BUSY", "MV_CANCELLED", "MV_RENDER_LOCKED"}:
             return 409
@@ -1093,6 +1166,23 @@ class AppContext:
             catalog_provider=lambda: self.models.scan(),
         )
         self.mvservice.reconcile()
+        self.director = DirectorStore(
+            paths.director_dir(),
+            output_dir_provider=settings.output_dir,
+        )
+        self.directorservice = DirectorService(
+            store=self.director,
+            runner=self.runner,
+            jobs=self.jobs,
+            ffmpeg_provider=lambda: _ffmpeg_for_thumbs(self),
+            ffprobe_provider=lambda: _ffprobe_for_ctx(self),
+            catalog_provider=lambda: self.models.scan(),
+            ideogram_ready=self._director_ideogram_ready,
+            upscaler_provider=self._director_upscaler,
+            prompts=self.prompts,
+            bus=bus,
+        )
+        self.directorservice.reconcile()
         # M3 download centre: resumable model downloads against the configured
         # hub endpoint. Partial files live under the data root, never in the
         # model tree, so a half-downloaded file can never be picked as a model.
@@ -1297,6 +1387,34 @@ class AppContext:
         if spec is None:
             spec = {"mode": DEFAULT_MODE}
         return missing_for_spec(spec, manifest, self.settings.models_dir())
+
+    def _director_ideogram_ready(self) -> bool:
+        roles = (self.models.scan() or {}).get("roles") or {}
+        return any(
+            isinstance(entry, dict) and entry.get("modelFamily") == "ideogram4"
+            for entry in (roles.get("diffusion") or [])
+        )
+
+    def _director_upscaler(self) -> tuple[str, str]:
+        roles = (self.models.scan() or {}).get("roles") or {}
+        upscale = [
+            entry
+            for entry in (roles.get("upscale") or [])
+            if isinstance(entry, dict)
+            and "relayvsr" in str(entry.get("name") or "").lower()
+            and "x2" in str(entry.get("name") or "").lower()
+        ]
+        vaes = [
+            entry
+            for entry in (roles.get("vae") or [])
+            if isinstance(entry, dict)
+            and "relayvsr" in str(entry.get("name") or "").lower()
+            and "x2" in str(entry.get("name") or "").lower()
+        ]
+        return (
+            str((upscale[0] if upscale else {}).get("path") or ""),
+            str((vaes[0] if vaes else {}).get("path") or ""),
+        )
 
     def serve_options(self) -> dict[str, Any]:
         """Everything the service console needs to render its start form.
@@ -1838,6 +1956,13 @@ def create_app(ctx: AppContext) -> FastAPI:
 
     @app.exception_handler(MvPromptError)
     async def mv_prompt_error_handler(_request: Request, exc: MvPromptError):
+        return JSONResponse(
+            _error_payload(exc.code, exc.message, exc.detail),
+            status_code=_status_for(exc.code),
+        )
+
+    @app.exception_handler(DirectorError)
+    async def director_error_handler(_request: Request, exc: DirectorError):
         return JSONResponse(
             _error_payload(exc.code, exc.message, exc.detail),
             status_code=_status_for(exc.code),
@@ -3430,6 +3555,308 @@ def create_app(ctx: AppContext) -> FastAPI:
         return {"project": await run_in_threadpool(lambda: ctx.mv.update(project_id, mutate))}
 
     # ------------------------------------------------------------------
+    # director workbench
+    # ------------------------------------------------------------------
+    @app.get("/api/director/options")
+    async def director_options() -> dict[str, Any]:
+        catalog = await run_in_threadpool(ctx.models.scan)
+        roles = (catalog or {}).get("roles") or {}
+        diffusion = [item for item in (roles.get("diffusion") or []) if isinstance(item, dict)]
+        upscale_entries = [item for item in (roles.get("upscale") or []) if isinstance(item, dict)]
+        vae_entries = [item for item in (roles.get("vae") or []) if isinstance(item, dict)]
+        relay = [
+            item
+            for item in upscale_entries
+            if "relayvsr" in str(item.get("name") or "").lower() and "x2" in str(item.get("name") or "").lower()
+        ]
+        relay_vae = [
+            item
+            for item in vae_entries
+            if "relayvsr" in str(item.get("name") or "").lower() and "x2" in str(item.get("name") or "").lower()
+        ]
+        ideogram = next((item for item in diffusion if item.get("modelFamily") == "ideogram4"), None)
+        aspects = ["9:16", "16:9"]
+        resolutions = [{"megapixels": value, "label": f"{value} MP"} for value in (0.3, 0.4, 0.5, 0.6, 0.8, 1.0)]
+        dimensions = []
+        for aspect in aspects:
+            for resolution in resolutions:
+                dims = dimensions_for(aspect, resolution["megapixels"])
+                if dims:
+                    dimensions.append(
+                        {
+                            "aspect": aspect,
+                            "megapixels": resolution["megapixels"],
+                            "width": dims[0],
+                            "height": dims[1],
+                            "width2x": dims[0] * 2,
+                            "height2x": dims[1] * 2,
+                        }
+                    )
+        return {
+            "aspects": aspects,
+            "resolutions": resolutions,
+            "dimensions": dimensions,
+            "ideogram": {
+                "ready": ideogram is not None,
+                "name": str((ideogram or {}).get("name") or ""),
+                "reason": "" if ideogram is not None else "未找到 Ideogram 4.6 检查点",
+            },
+            "upscale": {
+                "ready": bool(relay),
+                "model": str((relay[0] if relay else {}).get("path") or ""),
+                "vae": str((relay_vae[0] if relay_vae else {}).get("path") or ""),
+                "reason": "" if relay else "未找到 RelayVSR x2 超分模型",
+            },
+            "selfLift": {"enabled": True, "stage1Steps": 5, "scale": 2.0},
+        }
+
+    @app.get("/api/director/projects")
+    async def director_projects() -> dict[str, Any]:
+        return {"projects": await run_in_threadpool(ctx.director.list)}
+
+    @app.post("/api/director/projects")
+    async def director_project_create(payload: DirectorProjectPayload) -> dict[str, Any]:
+        return {
+            "project": await run_in_threadpool(
+                lambda: ctx.director.create(
+                    title=payload.title,
+                    entry=payload.entry,
+                    idea=payload.idea,
+                    script=payload.script,
+                    g0=payload.g0,
+                )
+            )
+        }
+
+    @app.get("/api/director/projects/{project_id}")
+    async def director_project_get(project_id: str) -> dict[str, Any]:
+        return {"project": await run_in_threadpool(ctx.director.load, project_id)}
+
+    @app.delete("/api/director/projects/{project_id}")
+    async def director_project_delete(project_id: str) -> dict[str, Any]:
+        await run_in_threadpool(ctx.director.delete, project_id)
+        return {"deleted": True}
+
+    @app.patch("/api/director/projects/{project_id}")
+    async def director_project_patch(project_id: str, payload: DirectorPatchPayload) -> dict[str, Any]:
+        patch = payload.model_dump(exclude_none=True)
+
+        def mutate(project: dict[str, Any]) -> dict[str, Any]:
+            order = ("g0", "outline", "script", "assets", "shots", "compile", "render")
+            earliest: str = ""
+
+            def mark(stage: str) -> None:
+                nonlocal earliest
+                if not earliest or order.index(stage) < order.index(earliest):
+                    earliest = stage
+
+            if "title" in patch:
+                project["title"] = str(patch["title"])
+            if "g0" in patch:
+                project["g0"] = normalize_g0(patch["g0"], aspect=str(project["g0"].get("aspect") or ""))
+                mark("g0")
+            if "space" in patch:
+                space = patch["space"] if isinstance(patch["space"], dict) else {}
+                project["space"] = {
+                    "furniture": [str(x) for x in (space.get("furniture") or [])],
+                    "positions": [p for p in (space.get("positions") or []) if isinstance(p, dict)],
+                    "directions": [str(x) for x in (space.get("directions") or [])],
+                    "doors": [d for d in (space.get("doors") or []) if isinstance(d, dict)],
+                }
+                mark("shots")
+            if "inputs" in patch:
+                project["inputs"] = {**project.get("inputs", {}), **(patch.get("inputs") or {})}
+                mark("outline")
+            if "assets" in patch:
+                assets = patch["assets"] if isinstance(patch["assets"], dict) else {}
+                project["assets"] = normalize_assets(
+                    assets.get("items") or [],
+                    aspect=str((project.get("g0") or {}).get("aspect") or "9:16"),
+                )
+                mark("assets")
+            if "llm" in patch:
+                project["llm"] = normalize_llm(patch["llm"])
+            if earliest:
+                stages = project.setdefault("stages", {})
+                start = order.index(earliest)
+                for stage in order[start:]:
+                    if stage == earliest:
+                        if stages.get(stage) in {"done", "confirmed"}:
+                            stages[stage] = "ready"
+                    elif stages.get(stage) in {"done", "confirmed"}:
+                        stages[stage] = "stale"
+            return project
+
+        return {"project": await run_in_threadpool(lambda: ctx.director.update(project_id, mutate))}
+
+    @app.post("/api/director/projects/{project_id}/script/skip")
+    async def director_script_skip(project_id: str) -> dict[str, Any]:
+        return {"project": await run_in_threadpool(ctx.directorservice.skip_script_check, project_id)}
+
+    @app.post("/api/director/projects/{project_id}/outline")
+    async def director_outline(project_id: str, payload: DirectorStagePayload | None = None) -> dict[str, Any]:
+        body = payload.model_dump() if payload else {}
+        return await run_in_threadpool(lambda: ctx.directorservice.generate_stage(project_id, "outline", body))
+
+    @app.post("/api/director/projects/{project_id}/script")
+    async def director_script(project_id: str, payload: DirectorStagePayload | None = None) -> dict[str, Any]:
+        body = payload.model_dump() if payload else {}
+        return await run_in_threadpool(lambda: ctx.directorservice.generate_stage(project_id, "script", body))
+
+    @app.post("/api/director/projects/{project_id}/assets/extract")
+    async def director_assets_extract(
+        project_id: str, payload: DirectorStagePayload | None = None
+    ) -> dict[str, Any]:
+        body = payload.model_dump() if payload else {}
+        return await run_in_threadpool(lambda: ctx.directorservice.generate_stage(project_id, "assets", body))
+
+    @app.post("/api/director/projects/{project_id}/assets/generate")
+    async def director_assets_generate(project_id: str) -> dict[str, Any]:
+        _assert_serve_stopped(ctx, "开始导演资产出图")
+        return {"project": await run_in_threadpool(ctx.directorservice.start_assets, project_id)}
+
+    @app.post("/api/director/projects/{project_id}/assets/{asset_id}/regenerate")
+    async def director_asset_regenerate(
+        project_id: str, asset_id: str, payload: DirectorAssetActionPayload
+    ) -> dict[str, Any]:
+        _assert_serve_stopped(ctx, "开始导演资产出图")
+        def mutate(project: dict[str, Any]) -> dict[str, Any]:
+            for item in (project.get("assets") or {}).get("items") or []:
+                if isinstance(item, dict) and str(item.get("id")) == asset_id:
+                    if payload.seed is not None:
+                        item["seed"] = payload.seed
+                    if payload.prompt is not None and str(payload.prompt).strip():
+                        item["prompt"] = str(payload.prompt)
+                    item["status"] = "pending"
+                    item["error"] = ""
+                    break
+            return project
+
+        await run_in_threadpool(lambda: ctx.director.update(project_id, mutate))
+        started = await run_in_threadpool(lambda: ctx.directorservice.start_assets(project_id, asset_id))
+        return {"project": started, "started": True}
+
+    @app.patch("/api/director/projects/{project_id}/assets/{asset_id}/voice")
+    async def director_asset_voice(
+        project_id: str, asset_id: str, payload: DirectorAssetVoicePayload
+    ) -> dict[str, Any]:
+        return {
+            "project": await run_in_threadpool(
+                lambda: ctx.directorservice.set_asset_voice(project_id, asset_id, payload.path)
+            )
+        }
+
+    @app.post("/api/director/projects/{project_id}/shots/split")
+    async def director_shots_split(project_id: str, payload: DirectorStagePayload | None = None) -> dict[str, Any]:
+        body = payload.model_dump() if payload else {}
+        return await run_in_threadpool(lambda: ctx.directorservice.generate_stage(project_id, "shots", body))
+
+    @app.post("/api/director/projects/{project_id}/shots/{shot_index}/compile")
+    async def director_shots_compile(
+        project_id: str, shot_index: int, payload: DirectorStagePayload | None = None
+    ) -> dict[str, Any]:
+        body = payload.model_dump() if payload else {}
+        body["shotIndex"] = shot_index
+        return await run_in_threadpool(lambda: ctx.directorservice.generate_stage(project_id, "compile", body))
+
+    @app.post("/api/director/projects/{project_id}/shots/compile-all")
+    async def director_shots_compile_all(
+        project_id: str, payload: DirectorStagePayload | None = None
+    ) -> dict[str, Any]:
+        body = payload.model_dump() if payload else {}
+        project = await run_in_threadpool(lambda: ctx.directorservice.compile_all(project_id, body))
+        return {"project": project, "stage": "compile"}
+
+    @app.patch("/api/director/projects/{project_id}/shots/{shot_index}")
+    async def director_shot_patch(
+        project_id: str, shot_index: int, payload: DirectorShotPatchPayload
+    ) -> dict[str, Any]:
+        patch = payload.model_dump(exclude_none=True)
+
+        def mutate(project: dict[str, Any]) -> dict[str, Any]:
+            target = next(
+                (s for s in project.get("shots") or [] if isinstance(s, dict) and int(s.get("index") or 0) == shot_index),
+                None,
+            )
+            if target is None:
+                raise DirectorError(f"分镜段 {shot_index} 不存在", "DIRECTOR_SHOT_NOT_FOUND")
+            structural = False
+            for key in ("title", "durationS", "cuts", "ambient", "music", "seam"):
+                if key in patch:
+                    target[key] = patch[key]
+                    structural = structural or key != "title"
+            if "promptText" in patch:
+                target.setdefault("prompt", {})["text"] = str(patch["promptText"])
+                target["prompt"]["stale"] = False
+                target["prompt"]["charCount"] = len(str(patch["promptText"]))
+            if structural:
+                target.setdefault("prompt", {})["stale"] = True
+            return project
+
+        return {"project": await run_in_threadpool(lambda: ctx.director.update(project_id, mutate))}
+
+    @app.post("/api/director/projects/{project_id}/validate")
+    async def director_validate(project_id: str) -> dict[str, Any]:
+        project = await run_in_threadpool(ctx.director.load, project_id)
+        return await run_in_threadpool(director_lint.lint_project, project)
+
+    @app.post("/api/director/projects/{project_id}/stages/{name}/confirm")
+    async def director_stage_confirm(project_id: str, name: str) -> dict[str, Any]:
+        return {"project": await run_in_threadpool(ctx.directorservice.confirm_stage, project_id, name)}
+
+    @app.post("/api/director/projects/{project_id}/stages/{name}/reopen")
+    async def director_stage_reopen(project_id: str, name: str) -> dict[str, Any]:
+        return {"project": await run_in_threadpool(ctx.directorservice.reopen_stage, project_id, name)}
+
+    @app.patch("/api/director/projects/{project_id}/render-settings")
+    async def director_render_settings(
+        project_id: str, payload: DirectorRenderSettingsPayload
+    ) -> dict[str, Any]:
+        patch = payload.model_dump(exclude_none=True)
+
+        def mutate(project: dict[str, Any]) -> dict[str, Any]:
+            if any(
+                isinstance(shot, dict) and shot.get("status") == "succeeded"
+                for shot in project.get("shots") or []
+            ):
+                raise DirectorError("已有分镜生成完成，渲染参数已锁定；请先重置渲染", "DIRECTOR_RENDER_LOCKED")
+            render = dict(project.get("render") or {})
+            render.update(patch)
+            project["render"] = normalize_render(render)
+            return project
+
+        return {"project": await run_in_threadpool(lambda: ctx.director.update(project_id, mutate))}
+
+    @app.post("/api/director/projects/{project_id}/render")
+    async def director_render(project_id: str) -> dict[str, Any]:
+        _assert_serve_stopped(ctx, "开始导演渲染")
+        return {"project": await run_in_threadpool(ctx.directorservice.start_render, project_id)}
+
+    @app.post("/api/director/projects/{project_id}/llm/cancel")
+    async def director_llm_cancel(project_id: str) -> dict[str, Any]:
+        return await run_in_threadpool(ctx.directorservice.cancel_llm, project_id)
+
+    @app.post("/api/director/projects/{project_id}/stop")
+    async def director_stop(project_id: str) -> dict[str, Any]:
+        return {"project": await run_in_threadpool(ctx.directorservice.stop, project_id)}
+
+    @app.post("/api/director/projects/{project_id}/shots/{shot_index}/regenerate")
+    async def director_shot_regenerate(project_id: str, shot_index: int) -> dict[str, Any]:
+        return {"project": await run_in_threadpool(ctx.directorservice.regenerate_shot, project_id, shot_index)}
+
+    @app.post("/api/director/projects/{project_id}/merge")
+    async def director_merge(project_id: str) -> dict[str, Any]:
+        return {"project": await run_in_threadpool(ctx.directorservice.merge, project_id)}
+
+    @app.post("/api/director/projects/{project_id}/reset-render")
+    async def director_reset_render(project_id: str) -> dict[str, Any]:
+        return {"project": await run_in_threadpool(ctx.directorservice.reset_render, project_id)}
+
+    @app.post("/api/director/projects/{project_id}/export/feed")
+    async def director_export_feed(project_id: str) -> dict[str, Any]:
+        return await run_in_threadpool(ctx.directorservice.export_feed, project_id)
+
+    # ------------------------------------------------------------------
     # refmods (M5 · 创作增强)
     # ------------------------------------------------------------------
     @app.get("/api/refmods")
@@ -3660,6 +4087,7 @@ def create_app(ctx: AppContext) -> FastAPI:
             ctx.media.allows(path, roots)
             or _draft_references(ctx, path)
             or _mv_references(ctx, path)
+            or _director_references(ctx, path)
             or _job_artifact(ctx, path)
         )
         if not allowed:
@@ -4648,6 +5076,28 @@ def _mv_references(ctx: AppContext, raw: str) -> bool:
         candidates.append(final.get("path"))
         for candidate in candidates:
             if candidate and _normalize_path(candidate) == wanted:
+                return True
+    return False
+
+
+def _director_references(ctx: AppContext, raw: str) -> bool:
+    """True when a director project references this file (asset voice / images)."""
+    wanted = _normalize_path(raw)
+    if not wanted:
+        return False
+    for item in ctx.director.list():
+        try:
+            project = ctx.director.load(str(item["id"]))
+        except DirectorError:
+            continue
+        for asset in (project.get("assets") or {}).get("items") or []:
+            if not isinstance(asset, dict):
+                continue
+            candidates = [
+                (asset.get("image") or {}).get("path"),
+                (asset.get("voice") or {}).get("path"),
+            ]
+            if any(candidate and _normalize_path(candidate) == wanted for candidate in candidates):
                 return True
     return False
 

@@ -18,6 +18,9 @@ import type {
   CacheStats,
   Capabilities,
   DepsEnvelope,
+  DirectorOptions,
+  DirectorProject,
+  DirectorProjectSummary,
   DoctorResult,
   DownloadsState,
   Draft,
@@ -337,6 +340,131 @@ export const api = {
   mvResetRender: (id: string) =>
     request<{ project: MvProject }>(
       `/api/mv/projects/${encodeURIComponent(id)}/reset-render`,
+      { method: "POST" },
+    ),
+
+  // -- director workbench -----------------------------------------------
+  directorOptions: () => request<DirectorOptions>("/api/director/options"),
+  directorProjects: () => request<{ projects: DirectorProjectSummary[] }>("/api/director/projects"),
+  directorCreate: (payload: {
+    entry: "idea" | "script";
+    title: string;
+    idea?: string;
+    script?: string;
+    g0?: Record<string, unknown>;
+  }) =>
+    request<{ project: DirectorProject }>("/api/director/projects", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  directorProject: (id: string) =>
+    request<{ project: DirectorProject }>(`/api/director/projects/${encodeURIComponent(id)}`),
+  directorDelete: (id: string) =>
+    request<{ deleted: boolean }>(`/api/director/projects/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  directorPatch: (id: string, payload: Record<string, unknown>) =>
+    request<{ project: DirectorProject }>(`/api/director/projects/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  directorStage: (
+    id: string,
+    stage: "outline" | "script" | "assets/extract" | "shots/split",
+    body: Record<string, unknown> = {},
+  ) =>
+    request<{ project: DirectorProject; stage: string }>(
+      `/api/director/projects/${encodeURIComponent(id)}/${stage}`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  directorCancelLlm: (id: string) =>
+    request<{ cancelled: boolean }>(`/api/director/projects/${encodeURIComponent(id)}/llm/cancel`, {
+      method: "POST",
+      body: "{}",
+    }),
+  directorCompile: (id: string, index: number, body: Record<string, unknown> = {}) =>
+    request<{ project: DirectorProject; stage: string }>(
+      `/api/director/projects/${encodeURIComponent(id)}/shots/${index}/compile`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  directorCompileAll: (id: string, body: Record<string, unknown> = {}) =>
+    request<{ project: DirectorProject; stage: string }>(
+      `/api/director/projects/${encodeURIComponent(id)}/shots/compile-all`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  directorScriptSkip: (id: string) =>
+    request<{ project: DirectorProject }>(
+      `/api/director/projects/${encodeURIComponent(id)}/script/skip`,
+      { method: "POST" },
+    ),
+  directorAssetsGenerate: (id: string) =>
+    request<{ project: DirectorProject }>(
+      `/api/director/projects/${encodeURIComponent(id)}/assets/generate`,
+      { method: "POST" },
+    ),
+  directorAssetRegenerate: (id: string, assetId: string, payload: { seed?: number; prompt?: string }) =>
+    request<{ project: DirectorProject; started: boolean }>(
+      `/api/director/projects/${encodeURIComponent(id)}/assets/${encodeURIComponent(assetId)}/regenerate`,
+      { method: "POST", body: JSON.stringify(payload) },
+    ),
+  directorAssetVoice: (id: string, assetId: string, path: string) =>
+    request<{ project: DirectorProject }>(
+      `/api/director/projects/${encodeURIComponent(id)}/assets/${encodeURIComponent(assetId)}/voice`,
+      { method: "PATCH", body: JSON.stringify({ path }) },
+    ),
+  directorPatchShot: (id: string, index: number, payload: Record<string, unknown>) =>
+    request<{ project: DirectorProject }>(
+      `/api/director/projects/${encodeURIComponent(id)}/shots/${index}`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+    ),
+  directorValidate: (id: string) =>
+    request<{ issues: unknown[]; fails: unknown[]; warns: unknown[] }>(
+      `/api/director/projects/${encodeURIComponent(id)}/validate`,
+      { method: "POST" },
+    ),
+  directorConfirm: (id: string, stage: string) =>
+    request<{ project: DirectorProject }>(
+      `/api/director/projects/${encodeURIComponent(id)}/stages/${stage}/confirm`,
+      { method: "POST" },
+    ),
+  directorReopen: (id: string, stage: string) =>
+    request<{ project: DirectorProject }>(
+      `/api/director/projects/${encodeURIComponent(id)}/stages/${stage}/reopen`,
+      { method: "POST" },
+    ),
+  directorRenderSettings: (id: string, payload: Record<string, unknown>) =>
+    request<{ project: DirectorProject }>(
+      `/api/director/projects/${encodeURIComponent(id)}/render-settings`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+    ),
+  directorRender: (id: string) =>
+    request<{ project: DirectorProject }>(
+      `/api/director/projects/${encodeURIComponent(id)}/render`,
+      { method: "POST" },
+    ),
+  directorStop: (id: string) =>
+    request<{ project: DirectorProject }>(
+      `/api/director/projects/${encodeURIComponent(id)}/stop`,
+      { method: "POST" },
+    ),
+  directorRegenerate: (id: string, index: number) =>
+    request<{ project: DirectorProject }>(
+      `/api/director/projects/${encodeURIComponent(id)}/shots/${index}/regenerate`,
+      { method: "POST" },
+    ),
+  directorMerge: (id: string) =>
+    request<{ project: DirectorProject }>(
+      `/api/director/projects/${encodeURIComponent(id)}/merge`,
+      { method: "POST" },
+    ),
+  directorResetRender: (id: string) =>
+    request<{ project: DirectorProject }>(
+      `/api/director/projects/${encodeURIComponent(id)}/reset-render`,
+      { method: "POST" },
+    ),
+  directorExportFeed: (id: string) =>
+    request<{ files: { name: string }[]; dir: string }>(
+      `/api/director/projects/${encodeURIComponent(id)}/export/feed`,
       { method: "POST" },
     ),
   batchJobs: (payload: BatchRequest) =>

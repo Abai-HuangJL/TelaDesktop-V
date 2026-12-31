@@ -1038,6 +1038,121 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
 
 ---
 
+### 4.5 导演台（`/api/director`）
+
+导演台把「一句话创意 / 已有剧本」两条链串成同一条阶段流水线：
+`g0 → outline → script → assets → shots → compile → render`。项目元数据与中间产物保存在
+`<data_root>/director/<id>/`（`project.json`、`raw/assets/`、`raw/shots/`、`raw/feed/`），
+用户可见产物按 `TELA_OUTPUT_DIR` 输出到 `<output_dir>/director/<id>/`
+（`assets/{character,scene,prop,frame}/`、`shots/`、`final/`、`feed/`）。删除项目同时清两棵树。
+资产出图走 `ideogram` 模式（纯文生图、0 张参考图），随后自动提交 `upscale`（RelayVSR ×2 + x2 VAE）。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/director/options` | 画幅 / 分辨率 / 实际尺寸（`width/height` 与 SelfLift ×2 的 `width2x/height2x`）、`ideogram: {ready,name,reason}`、`upscale: {ready,model,vae,reason}`、`selfLift` 默认值 |
+| GET | `/api/director/projects` | `{ projects }`：最近项目摘要（标题 / 入口 / 资产数 / 段数 / 更新时间） |
+| POST | `/api/director/projects` | `{ entry, title, idea?, script?, g0 }`：创建项目；`entry` 为 `idea` 或 `script` |
+| GET | `/api/director/projects/{id}` | `{ project }`：g0、space、inputs、outline、script、scriptCheck、assets、shots、render、final、feed、stages、llm |
+| PATCH | `/api/director/projects/{id}` | 改 `title` / `g0` / `space` / `inputs` / `assets` / `llm`；除 `llm` 外，改动把已完成的阶段标 `stale`；`llm` 为 `{ thinking: "off"|"low"|"medium"|"high" }` |
+| DELETE | `/api/director/projects/{id}` | 删除项目目录与输出树 |
+| POST | `/api/director/projects/{id}/script/skip` | 链 2 跳过剧本体检：`scriptCheck = {status:"skipped", at, by}`，`script` 阶段记 `done` |
+| POST | `/api/director/projects/{id}/outline` | 链 1 大纲（LLM，流式）；body 可带 `thinking` 覆盖项目级设置（默认读 `project.llm.thinking`） |
+| POST | `/api/director/projects/{id}/script` | 链 1 剧本 / 链 2 剧本体检（LLM） |
+| POST | `/api/director/projects/{id}/assets/extract` | 三清单 → 资产清单与出图提示词（LLM，SSE 流式 `stage="assets"`） |
+| POST | `/api/director/projects/{id}/assets/generate` | 后台：逐张 ideogram → upscale；缺权重 `DIRECTOR_IDEOGRAM_UNAVAILABLE` / `DIRECTOR_UPSCALER_MISSING` |
+| POST | `/api/director/projects/{id}/assets/{assetId}/regenerate` | `{ seed?, prompt? }`：更新该资产并只启动这一张出图（清状态为 pending）；文字档 / 已无空闲槽返回错误 |
+| PATCH | `/api/director/projects/{id}/assets/{assetId}/voice` | `{ path }`：给**角色**资产绑定 / 清除音色参考（`path=""` 清除）；非角色返回 `DIRECTOR_VOICE_ROLE_INVALID`，文件不存在 `DIRECTOR_VOICE_MISSING`；绑定后把已完成的 `compile` / `render` 标 `stale` |
+| POST | `/api/director/projects/{id}/shots/split` | 分镜段（LLM）；`space` 为空时 `DIRECTOR_SPACE_REQUIRED` |
+| POST | `/api/director/projects/{id}/shots/{index}/compile` | 单段 H3 提示词（LLM） |
+| POST | `/api/director/projects/{id}/shots/compile-all` | 逐段依次编译全部 H3 提示词（LLM）；遇错即停并把 `compile` 标 `failed`（终止生成时保留已完成结果）；返回最后项目 |
+| PATCH | `/api/director/projects/{id}/shots/{index}` | 改结构字段（标 `prompt.stale`）或 `promptText`（清 `stale` 并写 `charCount`） |
+| POST | `/api/director/projects/{id}/validate` | 整片机检（无需 LLM）：`{ issues, fails, warns }` |
+| POST | `/api/director/projects/{id}/stages/{name}/confirm` | 阶段确认（校验门；`compile` 要求机检 `fails == 0`） |
+| POST | `/api/director/projects/{id}/stages/{name}/reopen` | 打回重开，下游标 `stale` |
+| PATCH | `/api/director/projects/{id}/render-settings` | 改 `checkpoint/quantDit/aspect/megapixels/lora/sampler/steps/selfLift`；有分镜成功后 `DIRECTOR_RENDER_LOCKED` |
+| POST | `/api/director/projects/{id}/render` | 后台：逐段 `ref2va-multi` → 截帧 → `concat_shots(keep_audio=True)` 合成 |
+| POST | `/api/director/projects/{id}/llm/cancel` | 取消正在进行的 LLM 阶段（大纲/剧本/分镜/编译）；阶段状态恢复为此前状态；没有活动 LLM 请求时返回 `{cancelled:false}` |
+| POST | `/api/director/projects/{id}/stop` | 取消当前渲染任务并停止后续提交 |
+| POST | `/api/director/projects/{id}/shots/{index}/regenerate` | 单段重跑 |
+| POST | `/api/director/projects/{id}/merge` | 重新合成成片 |
+| POST | `/api/director/projects/{id}/reset-render` | 清渲染结果并解锁参数 |
+| POST | `/api/director/projects/{id}/export/feed` | 导出投喂包：`段NN_时长_标题.txt` + `图槽表.md` + `清单.json` 到 `<output>/director/<id>/feed/` |
+
+导演台规则：
+
+- G0 六锁：`mode=Ref2VA`、`modelTier=H3`（4–15 s）、`aspect ∈ {9:16,16:9}`（禁 `auto`）、
+  `durationTier ∈ {4,5,8,12,15}`、`styleBase` 必填、`seam ∈ {hard-cut,tail-anchor,empty-transition}`。
+- 资产：`role ∈ {character,scene,prop,frame}`；`slot` 连续 `1..9`，超出降级 `textOnly`；
+  `id`（`a1`…）是分镜引用键；角色必需 `seed`；默认画幅 character `4:3@2.0`、scene `g0.aspect@2.0`、
+  prop `1:1@1.0`、frame `g0.aspect@2.0`。
+- 分镜：`durationS ∈ [4,15]`，`cuts[].at` 递增且 `< durationS`，首镜 `at=0`；`subjectIds` / `dialogue[].speaker`
+  引用资产 `id`；`anchorIds` 只允许 `frame` 资产且 ≤2 张；分镜阶段不写 `<Picture N>`。
+- 编译：复用 `prompt_h3.build_messages(..., extra_system=DIRECTOR_CONTRACT)`，强制 `output_language="en"`；
+  `labels` 按槽位 1..N；`textOnly` 资产的 `definition` 作为文字档写入 brief。
+- 角色音色参考：角色资产可带 `voice: {path, name}`（5–10 s 干净干声）。`shot_voice_assets()` 按
+  分镜 `subjectIds` + 台词 `speaker` 找出参与的已绑定角色，按资产 `slot` 顺序最多取 3 个；**编译与渲染
+  使用同一组**，所以 `<Audio N>` 与角色一一对应（N 与 `labels` 中的 Audio 顺序一致）。编译时该音频
+  作为 `<Audio N>` 标签与说明写进 brief（只作音色 / 语速参考，不是画面参考，不写进
+  `subject_definitions`），渲染时同一路径追加到 `refs`（`audio.mode` 仍为 `generate`，音色样本不是
+  成片音轨）。`director_lint` 对越界的 `<Audio N>` 记 `D_LINT_AUDIO`，`validate_prompt` 不再要求
+  音频标签出现在 `subject_definitions`。
+- 渲染：每段 `build_minimal_spec("ref2va-multi")` + refs 按槽位顺序 + `audio={"mode":"generate"}` +
+  `output.frames = directorspec.render_frames(durationS)`（实际时长 × 24 向上吸到 H3 `5+17k`；**不沿用**
+  `mv.shot_frames` 的 `floor+1` 秒生成）。`keepFrames` 与 `generationFrames` 同值（引擎网格帧数），
+  成片直接使用引擎产出的网格帧数，不再按另一目标裁剪；6 s 段 = 158 帧 / 6.583 s。
+  引擎原始产物落 `raw/`，截帧落 `shots/shot_00N.mp4`；默认 `megapixels=0.5`、SelfLift
+  `{enabled:true,stage1Steps:5,scale:2.0}`，可改可关。截帧用 `mvmedia.trim_shot(..., audio_segment=None)`
+  （保留内嵌音轨），合成用 `concat_shots(..., keep_audio=True)`。
+- 机检：`POST …/validate` 落阻断子集（`D_LINT_FIELDS` / `_TIMESTAMP` / `_DURATION` / `_ENGLISH` / `_LABEL` /
+  `_ASPECT` / `_DENSITY` / `_WORDS` / `_DIALOGUE` / `_FREEZE` / `_ROOT` / `_SLOT`）；完整 H1–H42 由
+  `forest-laoli-h3/scripts/h3_lint.py` 负责，P2 接入（设置里指定脚本路径，`run_capture --json`）。
+- 阶段状态：`idle / ready / running / done / confirmed / failed / stale`；上游改动把下游标 `stale`。
+- SSE：`director.state`，载荷 `{projectId, stage, status, message, jobId, shotIndex, progress}`。
+- SSE：`director.stream`，大纲、剧本、资产抽取与分镜阶段（`stage="outline"` / `"script"` / `"assets"` / `"shots"`）。载荷
+  `{projectId, stage, requestId, kind, text?, message?, detail?, meta?, elapsedMs?, thinking?}`：
+  `start` / `phase`（阶段进度）/ `reasoning`（模型推理增量）/ `content`（大纲 JSON 增量）/
+  `done` / `error`；`start` 携带本次实际思考强度 `thinking`。前端累积显示「思考过程」与「生成结果」；
+  思考强度为 `off` 时左栏只显示阶段进度，若模型仍返回推理则折叠并提示端点未接受关闭设置。
+- 思考强度：项目级 `llm.thinking`（`off | low | medium | high`，默认 `off`，PATCH 改）作用于导演台
+  全部 LLM 阶段（大纲 / 剧本 / 资产抽取 / 分镜 / 编译）；各阶段请求体也接受同名 `thinking` 覆盖。
+  本地 provider：`off` → `chat_template_kwargs.enable_thinking=false` + `reasoning_effort=none` +
+  `reasoning_budget_tokens=0`（部分模板忽略前两者，但预算 0 可强制结束思考）；`low/medium/high` →
+  `enable_thinking=true` + `reasoning_budget_tokens`（1024 / 4096 / 8192，且不超过阶段 token 上限的一半）。
+  云端 provider：发送 `reasoning_effort`（`off` → `none`，其余同名），并同时尝试
+  `enable_thinking` / `chat_template_kwargs.enable_thinking`（禁用或启用）；端点返回 400/422 时
+  先去掉模板开关、再去掉 `reasoning_effort` 重试。大纲、剧本、资产抽取与分镜阶段把以上设置以 SSE 流式展示；
+  其它阶段同样生效但非流式返回。`POST …/llm/cancel` 可中断当前 LLM 阶段。
+- 终止生成：只要传入取消令牌，本地与云端请求都会强制使用流式响应（即使该阶段不向前端展示流式内容），
+  所以资产抽取 / 分镜 / 编译等非流式阶段也能在下一个 token 到达前停止；发起请求前和每次重试前都会
+  检查取消标记。取消后阶段恢复此前状态、不记失败，也不会自动启动下一次修复。
+- 本地模型空答恢复：llama-server 偶尔会在复用前缀缓存时一直生成到 token 上限却没有任何可见输出
+  （`finish_reason=length`、`content_chars=0`、`reasoning_chars=0`，`delta` 只有 `role` 和
+  `content: null`）。导演台全部本地 LLM 阶段都显式带 `cache_prompt: false`；`LlamaServer.chat()`
+  在遇到这种空答时还会自动用 `cache_prompt: false` 再重试一次（即使原本已禁用缓存），并请求
+  `stream_options.include_usage` 让流式响应带回真实的 `prompt_tokens` / `completion_tokens`
+  （此前错误详情里恒为 0/0）。错误 `detail` 新增 `retried_without_prompt_cache` 与
+  `retried_after_empty_limit` 两个标记。
+- 剧本结构校验：`script` 阶段必须同时返回非空 `episodes[].scenes[].text` 与
+  `segments[]`（每段 4–15 s，且 `episode`/`scene` 指向已存在的场次）；缺失或引用错误会进入最多
+  3 次修复，仍不合格时返回 `DIRECTOR_STAGE_FAILED`，不会把只有分镜段、没有场次的残缺结果落盘。
+- 资产结构校验：`textOnly` 为 true 的条目保留 `slot=null`、`status="text-only"`，不要求 `prompt`
+  也不需要 `seed`；其余图槽条目仍要求 role/name/prompt/definition 与角色 seed。模型漏写
+  `textOnly` 但 `prompt` 为空且 `slot` 为空（或 `usage` 标为文字档）时，自动按文字档处理。资产抽取遇到
+  截断 / 非法 JSON 同样走紧凑重试，三次仍不合格返回 `DIRECTOR_STAGE_FAILED`。
+- 截断 / 非法 JSON 重试：本地请求在已关闭思考且没有推理内容时不再重复同一请求（避免无意义的
+  「第二次生成」）；大纲 / 剧本阶段遇到 `finish_reason=length` 或非 JSON 时会丢弃坏答案，
+  用紧凑指令重新生成，不再把被截断的长答案拼进下一轮上下文。剧本提示限定每场 1–3 句台词、
+  中文 ≤200 字符、每集 1–2 场，禁止重复循环；`prompt_tokens`/`completion_tokens` 为 0 时按
+  llama-server 未回传 usage 处理，阶段级重试可继续。
+  只有没有活动 LLM 请求（例如资产图生成线程不在调用模型）时 `{cancelled:false}`。
+- 错误码：`DIRECTOR_*` 默认 400；`DIRECTOR_BUSY` / `DIRECTOR_LLM_BUSY` / `DIRECTOR_RENDER_LOCKED` /
+  `DIRECTOR_CANCELLED` → 409；`DIRECTOR_NOT_FOUND` / `DIRECTOR_SHOT_NOT_FOUND` / `DIRECTOR_ASSET_NOT_FOUND` → 404；
+  `DIRECTOR_FFMPEG_FAILED` / `DIRECTOR_FFMPEG_TIMEOUT` → 502。
+- 技能：`forest-laoli-h3` v3.3.1（MIT）随包分发放 `resources/skills/forest-laoli-h3/`；设置 `director.skillDir`
+  可覆盖；`director-contract/` 为内置兜底契约。
+
+---
+
 ## 5. 模型、草稿与素材
 
 | 方法 | 路径 | 说明 |
@@ -1312,6 +1427,8 @@ Windows 设备名或以点结尾。
 | `app.update.failed` | 下载或校验失败（含错误信封） |
 | `app.update.cancelled` | 用户取消下载 |
 | `app.update.installing` | 已启动更新助手，应用即将退出并静默安装 |
+| `director.state` | 导演台阶段/任务状态（`projectId` / `stage` / `status` / `message` / `jobId` / `shotIndex` / `progress`） |
+| `director.stream` | 导演台大纲流式增量（`kind` = `start` / `phase` / `reasoning` / `content` / `done` / `error`，`text` 为增量） |
 
 前端只在 `web/src/lib/useEvents.ts` 建一个 `EventSource`，由它把事件映射到 Zustand live
 store 与 TanStack Query 缓存；不要在多个组件里重复创建连接。

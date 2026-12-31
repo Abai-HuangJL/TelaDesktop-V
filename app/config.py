@@ -113,6 +113,13 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         # Write a `<name>.json` sidecar next to every indexed artefact (E05).
         "sidecar": True,
     },
+    "director": {
+        # Bundled forest-laoli-h3 is used when empty; a custom copy can be
+        # pointed at to upgrade without rebuilding the app.
+        "skillDir": "",
+        "refsPerStage": 2,
+        "charBudget": 8000,
+    },
 }
 
 

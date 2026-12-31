@@ -1936,3 +1936,154 @@ export interface Tutorial {
   /** Authenticated same-origin QR image URL (`/api/tutorials/<id>/qr`). */
   imageUrl: string;
 }
+
+/* ------------------------------------------------------------------ */
+/* director workbench                                                 */
+/* ------------------------------------------------------------------ */
+
+export type DirectorEntry = "idea" | "script";
+export type DirectorStageStatus =
+  | "idle"
+  | "ready"
+  | "running"
+  | "done"
+  | "confirmed"
+  | "failed"
+  | "stale";
+
+export interface DirectorG0 {
+  mode: string;
+  modelTier: string;
+  aspect: string;
+  durationTier: number;
+  styleBase: string;
+  assetMode: string;
+  seam: string;
+  language: string;
+}
+
+export interface DirectorSpace {
+  furniture: string[];
+  positions: { who: string; where: string }[];
+  directions: string[];
+  doors: { name: string; state: string }[];
+}
+
+export interface DirectorLayer {
+  raw: string;
+  path: string;
+  width: number;
+  height: number;
+  scale: number;
+}
+
+export interface DirectorAsset {
+  id: string;
+  slot: number | null;
+  role: "character" | "scene" | "prop" | "frame";
+  name: string;
+  seed: number | null;
+  aspect: string;
+  megapixels: number;
+  prompt: string;
+  definition: string;
+  usage: string;
+  anchor: string;
+  voice: { path: string; name: string };
+  textOnly: boolean;
+  status: string;
+  error: string;
+  image: DirectorLayer;
+}
+
+export interface DirectorCut {
+  n: number;
+  at: number;
+  framing: string;
+  angle: string;
+  camera: string;
+  action: string;
+  dialogue: { speaker: string; text: string }[];
+}
+
+export interface DirectorShot {
+  index: number;
+  title: string;
+  durationS: number;
+  subjectIds: string[];
+  anchorIds: string[];
+  cuts: DirectorCut[];
+  ambient: string;
+  music: string;
+  seam: string;
+  status: string;
+  prompt: { text: string; defects: unknown[]; warnings: unknown[]; charCount: number; stale: boolean };
+  attempts: number;
+  jobId: string;
+  rawPath: string;
+  videoPath: string;
+  keepFrames: number;
+  generationFrames: number;
+  error: string;
+}
+
+export interface DirectorRender {
+  checkpoint: string;
+  quantDit: string;
+  aspect: string;
+  megapixels: number;
+  lora: string;
+  sampler: string;
+  steps: number;
+  selfLift: { enabled: boolean; stage1Steps: number; scale: number };
+  locked: boolean;
+}
+
+export type DirectorThinkingLevel = "off" | "low" | "medium" | "high";
+
+export interface DirectorProject {
+  schema: number;
+  id: string;
+  title: string;
+  entry: DirectorEntry;
+  g0: DirectorG0;
+  space: DirectorSpace;
+  inputs: { idea: string; script: string };
+  outline: Record<string, unknown> | null;
+  script: Record<string, unknown> | null;
+  scriptCheck: { status: string; at: string; by: string; issues: unknown[] };
+  assets: { items: DirectorAsset[]; budget: number; warnings: string[] };
+  shots: DirectorShot[];
+  render: DirectorRender;
+  llm: { thinking: DirectorThinkingLevel };
+  final: { status: string; path: string; concatPath: string; error?: string };
+  feed: { status: string; dir: string; files: { name: string }[] };
+  stages: Record<string, DirectorStageStatus>;
+  updatedAt?: string;
+}
+
+export interface DirectorProjectSummary {
+  id: string;
+  title: string;
+  entry: DirectorEntry;
+  shotCount: number;
+  assetCount: number;
+  updatedAt: string;
+  createdAt: string;
+}
+
+export interface DirectorOptions {
+  aspects: string[];
+  resolutions: { megapixels: number; label: string }[];
+  dimensions: {
+    aspect: string;
+    megapixels: number;
+    width: number;
+    height: number;
+    width2x: number;
+    height2x: number;
+  }[];
+  ideogram: { ready: boolean; name: string; reason: string };
+  upscale: { ready: boolean; model: string; vae: string; reason: string };
+  selfLift: { enabled: boolean; stage1Steps: number; scale: number };
+}

@@ -75,6 +75,7 @@
 | ✅ | RefMod 批量创建（一图一任务，最多 50）与外部 `.safetensors` 导入（校验 `refmod_meta`，同名可覆盖） |
 | ✅ | 局部重绘 / FaceFix（`#/tools/inpaint`）：图片 / 视频画布（跟随画布几何）、遮罩导入与 `invert/grow/feather`、`denoise` / `diff-diffusion`、FaceFix、原音轨保留、结果对比；规则 `V34`。**未做**：画刷绘制、逐帧视频遮罩、latent 画布 UI |
 | ✅ | 图像 / 视频超分（`#/tools/upscale`，隐藏模式 `upscale`）：`render -i <source> --upscaler <token> -o <out>`，只接受图像 / 视频源，默认 RelayVSR x2，视频保留帧率与音轨；入口来自工具页第 6 张卡、任务产物行与作品库详情的「超分」按钮（`?source=` 深链）；`upscale_models/` 角色 + 下载中心 7 个可选清单条目；规则 `V37`（缺源 / 源类型 / 模型 / 倍率 / VAE / 量化 / noise / 输出扩展名 / 引擎 0.5.19+ / 冲突）。**未做**：真机验收 |
+| ✅ | 导演台（`#/generate/director`）：两条链（一句话创意 / 已有剧本）共用一条阶段流水线（锁卡 → 大纲 → 剧本 → 资产 → 分镜 → H3 提示词 → 逐镜渲染 → 合成 → 投喂包）；资产图 Ideogram 纯文生图 + 自动 RelayVSR ×2 + 帧锚图；分镜段 4–15 s，逐段 `ref2va-multi`（默认 0.5 MP + SelfLift ×2，可改可关），渲染帧数按实际时长 × 24 向上吸 `5+17k` 且直接作为成片帧数（`directorspec.render_frames`），截帧保留内嵌音轨并合成；阶段门 + `stale` 传播 + 机检阻断子集（`app/director_lint.py`）；创建页等宽分段选项卡 / 多行创意 / 最近项目整行可点 / 7 步序号轨道与高对比状态药丸；大纲阶段 `director.stream` 双栏流式（思考过程 / 生成结果，`thinking: true` 才开本地推理）；项目级思考强度（关闭 / 低 / 中 / 高）作用于全部 LLM 阶段，本地映射思维预算、云端映射 `reasoning_effort`（不支持时回退）；投喂包三件套（段 txt / 图槽表 / 清单.json）；`forest-laoli-h3` v3.3.1（MIT）随包分发。**P2**：完整 H1–H42 机检（`h3_lint.py`）接入 |
 | ✅ | 高级控制：`--guidance` / `--slg` / `--dial`、`:prompt` 引用、RenderSpec 复现与 1:1 回放、`--extend` 续写、SelfLift 两段式 `--latent-upscaler` |
 | 🚧 | 独立示例工程、跨盘 RefMod 移动 / 批量删除 |
 | 🚧 | 长视频分窗与故事板逐镜的批量提示词生成（后置） |

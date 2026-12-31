@@ -206,6 +206,19 @@ def mv_dir() -> Path:
     return data_root() / "mv"
 
 
+def director_dir() -> Path:
+    """Director workbench projects and their intermediate media."""
+    return data_root() / "director"
+
+
+def director_skill_dir() -> Path:
+    """Bundled ``forest-laoli-h3`` skill (MIT, ships with the app)."""
+    bundled = resource_root() / "resources" / "skills" / "forest-laoli-h3"
+    if bundled.is_dir():
+        return bundled
+    return app_dir() / "resources" / "skills" / "forest-laoli-h3"
+
+
 def user_secrets_path() -> Path:
     """Local-only secrets (never part of ``settings.json`` or diagnostics)."""
     return config_dir() / "secrets.json"
@@ -305,6 +318,7 @@ def ensure_runtime_dirs() -> None:
         audio_trim_dir(),
         tools_downloads_dir(),
         mv_dir(),
+        director_dir(),
     ):
         p.mkdir(parents=True, exist_ok=True)
 

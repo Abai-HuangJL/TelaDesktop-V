@@ -120,13 +120,14 @@ app/
 | 区域 | 页面 | 说明 |
 |---|---|---|
 | 顶部栏 | 环境状态条（**未实现**） | 目标：GPU/显存/驱动/引擎版本/模型完整性 + 全局"运行/取消" + 通知。现状：总览页有等价的硬件与引擎卡片 |
-| 左侧栏 | 总览 · 生成（极简生成 / 工作台 / MV 制作）· 队列 · 作品库 · 资产 · 配方 · 工具 · 服务 · 设置 · 使用教程 | 一级导航；「生成」是不可点击的一级分组，下含 `#/generate/minimal`、`#/generate/mv` 与 `#/generate/workbench`；工具是真实页 `#/tools`（故事板、提示词助手、RefMod、局部重绘 / FaceFix 均可用），服务是真实页 `#/serve`；使用教程排在「设置」下方 |
+| 左侧栏 | 总览 · 视频生成（极简生成 / 工作台 / MV 制作 / 导演台）· 队列 · 作品库 · 资产 · 配方 · 工具 · 服务 · 设置 · 使用教程 | 一级导航；「视频生成」是不可点击的一级分组，下含 `#/generate/minimal`、`#/generate/mv`、`#/generate/director` 与 `#/generate/workbench`；工具是真实页 `#/tools`（故事板、提示词助手、RefMod、局部重绘 / FaceFix 均可用），服务是真实页 `#/serve`；使用教程排在「设置」下方 |
 | 底部栏 | 命令预览 + 日志抽屉（**未实现**） | 目标：默认折叠为单行状态。现状：工作台底部是校验条 + 命令预览，队列详情里有日志面板 |
 
 | # | 页面 | 核心内容 |
 |---|---|---|
 | 0 | 极简生成（`#/generate/minimal`） | 固定 8 步 / euler / SelfLift 2×；只保留模式、素材、提示词、宽高比 / 分辨率 / 时长；必读列出固定模型、音频 VAE 与目录结构 |
 | 0b | MV 制作（`#/generate/mv`） | 歌曲音频 / 歌名 / 歌手参考图 / 歌手名 / 风格 / 歌词 → `h3-mv-spec-v2` 结构化分镜预览 → 确认落盘 → 逐镜毫秒切片复用原音频、截帧落盘、可终止/继续 → ffmpeg 拼接并替换完整歌曲；基础模型 / 画幅 / 分辨率可在首镜成功前切换；渲染设置展示模型依赖与「必读」弹窗 |
+| 0c | 导演台（`#/generate/director`） | 一句话创意 / 已有剧本 → 锁卡 → 大纲（流式：思考过程 / 生成结果）→ 剧本 → 资产（Ideogram 纯文生图 + RelayVSR ×2 + 帧锚图）→ 分镜段 → H3 六段式提示词 → 逐镜 `ref2va-multi`（0.5 MP + SelfLift ×2，可改可关，成片用引擎网格帧数）→ 合成 → 投喂包；项目级思考强度（关闭/低/中/高）作用于全部 LLM 阶段；创建页等宽分段选项卡 / 多行创意 / 最近项目整行可点 / 7 步序号轨道；阶段门 / `stale` / 机检阻断子集；`forest-laoli-h3` 随包分发 |
 | 1 | 生成工作台 | 模式选择 / 素材槽 / 提示词 / 参数 / 预览 / 校验 |
 | 2 | 队列 | 运行中、待运行、历史任务、批量矩阵 |
 | 3 | 作品库 | 缩略图网格、过滤、详情、复现、对比 |
@@ -238,6 +239,7 @@ app/
 | C32 | 配方（Recipe）管理 | P1 | 整套参数保存/命名/分类/导入导出；内置推荐配方（角色替换、15s 语音、16MP 静图、6GB 流式、长视频 warmup） |
 | C33 | Ideogram 4.6 图像 | P0 | **已交付（`0.19.0`）**：单一 `ideogram` 模式（0 张参考图 = 文生图、1–3 张图片参考 = 编辑，单帧 PNG）；`snapback auto/on/off`、`followRefSize`、`euler` / 12 步 / CFG 1.0（CFG-free，无负面提示词）、`quant.dit` 仅 `int8` / `bf16`；参考图最多 3 张且只接受图片；尺寸边界短边 ≥256 / 长边 ≤8192 / 总像素 ≤4096² / 长宽比 ≤6:1；自然语言英文提示词，不显示六段式 / `@` / AI 优化；模型为 gated Hugging Face 手动下载；规则 36（`V36_*`）；`CAPABILITY_PROBE_VERSION=5`；tela 0.6.1 起 H3 故事板 `--shots` 上限 64 镜；Ideogram 任务不显示采样预览卡（引擎只报步数、不输出预览帧）。 |
 | C34 | 图像 / 视频超分 | P0 | **已交付（`0.20.0`）**：隐藏模式 `upscale`（`MODE_META` 标签「图像/视频超分」，输入 / 必需 `upscaleSource`，`hidden: true`）；`prepare_spec` 清掉 H3 字段（图像源 `frames=1`、视频源 `frames=0`，不写几何、`metadata=none`、无采样预览）；`build_upscale_args` 只发 `render -i <source> --upscaler <model>[:x<scale>][:vae=…][:quant=int8|bf16][:detail=…][:color-fix=…][:tile=…][:tile-overlap=…][:batch=…][:overlap=…][:interval=…][:noise=…][:seed=…] -o <out>` 及可选 `--seed/--crf/--pix-fmt/--metadata none/--name`，绝不发 checkpoint / 提示词 / 参考 / 音频 / 尺寸 / 帧数 / 采样器 / `--preview`；规则 37（`V37_*`，13 个码）；引擎能力 `capabilities.upscaler`（`CAPABILITY_PROBE_VERSION=6`，0.5.19+）；模型角色 `upscale`（`upscale_models/`）+ 7 个可选清单条目、默认 RelayVSR x2；路径白名单放行超分模型；前端 `#/tools/upscale`（`?source=` 深链、`upscaleHash()`）、任务产物 / 作品库「超分」入口、工具页第 6 张卡、资产角色标签「超分模型」。 |
+| C35 | 导演台 | P0 | **已交付（`0.21.0`）**：`#/generate/director`；两条链（一句话创意 / 已有剧本）共用 `g0 → outline → script → assets → shots → compile → render`；`app/director.py`（`DirectorStore` + 归一化）、`director_prompt.py`（阶段契约 / 解析 / 编译 brief / 投喂包文本）、`director_lint.py`（阻断子集）、`directorspec.py`（ideogram / upscale / ref2va-multi）、`directorservice.py`（阶段门 / 出图 / 渲染 / 导出）；`PromptService.generate_director_stage()`；资产图 Ideogram 纯文生图 + 自动 RelayVSR ×2 + 帧锚图；默认 0.5 MP + SelfLift ×2（可改可关）；渲染帧数按实际时长 × 24 向上吸 `5+17k`，成片直接用引擎网格帧数；大纲流式（`director.stream`：思考过程 / 生成结果，`thinking: true` 才开本地推理）；项目级思考强度（关闭/低/中/高）作用于全部 LLM 阶段（本地映射 `enable_thinking` + `reasoning_budget_tokens`，云端映射 `reasoning_effort` 并在不支持时回退）；创建页等宽分段选项卡 / 多行创意 / 最近项目整行可点 / 7 步序号轨道；投喂包三件套；`forest-laoli-h3` v3.3.1（MIT）随包分发。**P2**：完整 H1–H42 机检接入 |
 
 ### D. 队列与批量
 

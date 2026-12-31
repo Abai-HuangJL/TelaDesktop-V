@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CirclePlay,
+  Clapperboard,
   Cpu,
   Film,
   Images,
@@ -26,6 +27,7 @@ import type { Route } from "../lib/router";
 import {
   AUDIO_ASR_HASH,
   AUDIO_CLONE_HASH,
+  DIRECTOR_HASH,
   MINIMAL_HASH,
   MV_HASH,
   WORKBENCH_HASH,
@@ -51,6 +53,7 @@ const generateChildren: NavEntry[] = [
   { key: "minimal", label: "极简生成", icon: <WandSparkles size={15} />, href: MINIMAL_HASH, sub: true },
   { key: "generate", label: "工作台", icon: <Sparkles size={15} />, href: WORKBENCH_HASH, sub: true },
   { key: "mv", label: "MV 制作", icon: <Film size={15} />, href: MV_HASH, sub: true },
+  { key: "director", label: "导演台", icon: <Clapperboard size={15} />, href: DIRECTOR_HASH, sub: true },
 ];
 
 /** Second-level pages under the non-clickable 音频 group. */
@@ -88,7 +91,7 @@ export function Sidebar({
   const [audioOpen, setAudioOpen] = useState(true);
   const engine = bootstrap.engine.active;
   const readiness = bootstrap.hardware.readiness;
-  const generateActive = route.name === "generate" || route.name === "minimal" || route.name === "mv";
+  const generateActive = route.name === "generate" || route.name === "minimal" || route.name === "mv" || route.name === "director";
   const audioActive = route.name === "audio-asr" || route.name === "audio-clone";
 
   const renderItem = (item: NavEntry) => {

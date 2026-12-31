@@ -60,3 +60,16 @@ def test_serve_route_targets_the_service_console() -> None:
     routes = [route for _, route in _backend_routes()]
     assert "#/serve" in routes
     assert "#/soon/serve" not in routes
+
+
+def test_director_route_is_wired() -> None:
+    root = Path(main_mod.__file__).resolve().parent.parent
+    router = (root / "web" / "src" / "lib" / "router.ts").read_text(encoding="utf-8")
+    assert 'parts[1] === "director"' in router
+    assert "directorHash" in router
+    assert 'case "director"' in router
+    sidebar = (root / "web" / "src" / "components" / "Sidebar.tsx").read_text(encoding="utf-8")
+    assert "DIRECTOR_HASH" in sidebar
+    assert "导演台" in sidebar
+    events = (root / "web" / "src" / "lib" / "useEvents.ts").read_text(encoding="utf-8")
+    assert "director.state" in events

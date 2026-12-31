@@ -500,6 +500,39 @@ export function Modal({
   );
 }
 
+export function ImageLightbox({
+  open,
+  onOpenChange,
+  src,
+  alt = "",
+  title,
+  caption,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  src: string;
+  alt?: string;
+  title?: string;
+  caption?: string;
+}) {
+  return (
+    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Overlay className="dialog-overlay lightbox-overlay" />
+        <DialogPrimitive.Content className="lightbox-content">
+          <img className="lightbox-image" src={src} alt={alt || title || "预览"} />
+          <DialogPrimitive.Title className="lightbox-caption">{caption || title || alt || "预览"}</DialogPrimitive.Title>
+          <DialogPrimitive.Close asChild>
+            <button className="lightbox-close" aria-label="关闭大图预览">
+              <X size={20} />
+            </button>
+          </DialogPrimitive.Close>
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
+  );
+}
+
 export function ConfirmDialog({
   open,
   onOpenChange,

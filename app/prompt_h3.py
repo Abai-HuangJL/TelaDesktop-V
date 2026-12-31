@@ -296,6 +296,7 @@ def build_messages(
     labels: list[dict[str, str]] | None = None,
     asset_briefs: list[dict[str, str]] | None = None,
     output_language: str = "en",
+    extra_system: str = "",
 ) -> list[dict[str, str]]:
     """Build the chat messages for one prompt compilation."""
     labels = labels if labels is not None else labels_for(spec, target)
@@ -308,6 +309,12 @@ def build_messages(
         _format_contract(target),
         load_skill(target, compact=compact),
     ]
+    extra = str(extra_system or "").strip()
+    if extra:
+        # Director stage contract: appended after the official guide so the
+        # runtime-specific constraints sit last in the system message (ahead
+        # of the Chinese-language override, which must stay authoritative).
+        system_parts.append(extra)
     if output_language == "zh":
         # The bundled skill guide is the English-language baseline and repeats
         # "write in English" in several places. Put the override last so the
@@ -524,6 +531,10 @@ def validate_prompt(
         definitions = _section_value(text, "subject_definitions")
         if definitions:
             for item in labels:
+                # Audio labels are voice samples, not visible subjects; requiring
+                # them in subject_definitions would produce a false warning.
+                if item.get("kind") == "audio":
+                    continue
                 if item["label"] not in definitions:
                     warnings.append(f"subject_definitions 未提到 {item['label']}")
         allowed_pictures = {int(item["label"].split()[1].rstrip(">")) for item in labels if item["label"].startswith("<Picture")}
@@ -532,9 +543,15 @@ def validate_prompt(
                 warnings.append(f"<Picture {value}> 超出可用参考数量")
         if "retention_analysis" in text:
             retention = _section_value(text, "retention_analysis")
-            for item in labels:
-                if item["label"] not in retention:
-                    warnings.append(f"retention_analysis 未提到 {item['label']}")
+            # H3's six-section Ref2VA contract describes retained material by
+            # subject label (`<Subject 1> (image): fully_preserved`), not by
+            # `<Picture N>`. Checking picture labels here produced a false
+            # defect on otherwise valid prompts and sent compile into an
+            # unnecessary repair loop.
+            for value in sorted(defined, key=int):
+                label = f"<Subject {value}>"
+                if label not in retention:
+                    warnings.append(f"retention_analysis 未提到 {label}")
                     break
     else:
         description = _section_value(text, "integrated_multimodal_description")
