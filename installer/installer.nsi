@@ -1,4 +1,4 @@
-; Tela Desktop —— NSIS 安装脚本
+﻿; Tela Desktop —— NSIS 安装脚本
 ;
 ; 用法（由 build.ps1 调用）：
 ;   makensis /DAPP_VERSION=0.21.0 /DAPP_VERSION4=0.21.0.0 installer.nsi
