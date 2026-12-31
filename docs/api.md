@@ -1061,8 +1061,10 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
 | POST | `/api/director/projects/{id}/assets/extract` | 三清单 → 资产清单与出图提示词（LLM，SSE 流式 `stage="assets"`） |
 | POST | `/api/director/projects/{id}/assets/generate` | 后台：逐张 ideogram → upscale；缺权重 `DIRECTOR_IDEOGRAM_UNAVAILABLE` / `DIRECTOR_UPSCALER_MISSING` |
 | POST | `/api/director/projects/{id}/assets/{assetId}/regenerate` | `{ seed?, prompt? }`：更新该资产并只启动这一张出图（清状态为 pending）；文字档 / 已无空闲槽返回错误 |
+| PATCH | `/api/director/projects/{id}/assets/{assetId}/voice` | `{ path }`：给**角色**资产绑定 / 清除音色参考（`path=""` 清除）；非角色返回 `DIRECTOR_VOICE_ROLE_INVALID`，文件不存在 `DIRECTOR_VOICE_MISSING`；绑定后把已完成的 `compile` / `render` 标 `stale` |
 | POST | `/api/director/projects/{id}/shots/split` | 分镜段（LLM）；`space` 为空时 `DIRECTOR_SPACE_REQUIRED` |
 | POST | `/api/director/projects/{id}/shots/{index}/compile` | 单段 H3 提示词（LLM） |
+| POST | `/api/director/projects/{id}/shots/compile-all` | 逐段依次编译全部 H3 提示词（LLM）；遇错即停并把 `compile` 标 `failed`（终止生成时保留已完成结果）；返回最后项目 |
 | PATCH | `/api/director/projects/{id}/shots/{index}` | 改结构字段（标 `prompt.stale`）或 `promptText`（清 `stale` 并写 `charCount`） |
 | POST | `/api/director/projects/{id}/validate` | 整片机检（无需 LLM）：`{ issues, fails, warns }` |
 | POST | `/api/director/projects/{id}/stages/{name}/confirm` | 阶段确认（校验门；`compile` 要求机检 `fails == 0`） |
@@ -1087,6 +1089,13 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
   引用资产 `id`；`anchorIds` 只允许 `frame` 资产且 ≤2 张；分镜阶段不写 `<Picture N>`。
 - 编译：复用 `prompt_h3.build_messages(..., extra_system=DIRECTOR_CONTRACT)`，强制 `output_language="en"`；
   `labels` 按槽位 1..N；`textOnly` 资产的 `definition` 作为文字档写入 brief。
+- 角色音色参考：角色资产可带 `voice: {path, name}`（5–10 s 干净干声）。`shot_voice_assets()` 按
+  分镜 `subjectIds` + 台词 `speaker` 找出参与的已绑定角色，按资产 `slot` 顺序最多取 3 个；**编译与渲染
+  使用同一组**，所以 `<Audio N>` 与角色一一对应（N 与 `labels` 中的 Audio 顺序一致）。编译时该音频
+  作为 `<Audio N>` 标签与说明写进 brief（只作音色 / 语速参考，不是画面参考，不写进
+  `subject_definitions`），渲染时同一路径追加到 `refs`（`audio.mode` 仍为 `generate`，音色样本不是
+  成片音轨）。`director_lint` 对越界的 `<Audio N>` 记 `D_LINT_AUDIO`，`validate_prompt` 不再要求
+  音频标签出现在 `subject_definitions`。
 - 渲染：每段 `build_minimal_spec("ref2va-multi")` + refs 按槽位顺序 + `audio={"mode":"generate"}` +
   `output.frames = directorspec.render_frames(durationS)`（实际时长 × 24 向上吸到 H3 `5+17k`；**不沿用**
   `mv.shot_frames` 的 `floor+1` 秒生成）。`keepFrames` 与 `generationFrames` 同值（引擎网格帧数），

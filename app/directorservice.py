@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import director_lint, director_prompt, directorspec, mvmedia
-from .director import DirectorError, DirectorStore, normalize_render
+from .director import DirectorError, DirectorStore, normalize_asset_voice, normalize_render, shot_voice_assets
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +58,10 @@ class DirectorService:
         self._cancel = threading.Event()
         self._current_job_id = ""
         self._stage = ""
+        self._compile_queue: list[int] = []
+        self._compile_done: list[int] = []
+        self._compile_failed_index = 0
+        self._compile_error = ""
 
     # -- events ---------------------------------------------------------
     def _emit(
@@ -248,6 +252,10 @@ class DirectorService:
                         }
                         break
             project.setdefault("stages", {})[stage] = "done"
+            if stage == "compile" and getattr(self, "_compile_queue", None):
+                # One-shot compile inside a batch keeps the stage running until
+                # the whole batch finishes; per-shot results are still saved.
+                project["stages"][stage] = "running"
             return project
 
         project = self.store.update(project_id, mutate)
@@ -263,6 +271,69 @@ class DirectorService:
             "stage": stage,
             "result": {key: value for key, value in result.items() if key != "data"},
         }
+
+    def compile_all(self, project_id: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Compile every shot sequentially, stopping at the first failure.
+
+        Each shot reuses the single-shot compile path so the recovery rules
+        (retry with lint feedback, cancel, stage status) stay identical.
+        """
+        project = self.store.load(project_id)
+        shots = sorted(
+            [s for s in project.get("shots") or [] if isinstance(s, dict)],
+            key=lambda s: int(s.get("index") or 0),
+        )
+        if not shots:
+            raise DirectorError("还没有分镜段", "DIRECTOR_SHOTS_EMPTY")
+        self._compile_queue = [int(s.get("index") or 0) for s in shots]
+        self._compile_done: list[int] = []
+        self._compile_failed_index = 0
+        self._compile_error = ""
+        body = dict(payload or {})
+        body.pop("shotIndex", None)
+        try:
+            for shot in shots:
+                index = int(shot.get("index") or 0)
+                attempt = dict(body)
+                attempt["shotIndex"] = index
+                try:
+                    self.generate_stage(project_id, "compile", attempt)
+                except Exception as exc:  # noqa: BLE001 - report which shot stopped
+                    self._compile_failed_index = index
+                    self._compile_error = str(getattr(exc, "message", "") or exc)
+                    if str(getattr(exc, "code", "") or "") == "LLM_CANCELLED":
+                        # Cancelling the batch keeps the prompts already produced
+                        # and reopens the stage instead of marking it failed.
+                        self._mark(project_id, "compile", "ready" if not self._compile_done else "done")
+                    else:
+                        self._mark(project_id, "compile", "failed")
+                    raise
+                self._compile_done.append(index)
+                project = self.store.load(project_id)
+                project.setdefault("stages", {})["compile"] = "running"
+                project["compileBatch"] = {
+                    "total": len(shots),
+                    "done": len(self._compile_done),
+                    "shotIndex": index,
+                }
+                self.store.save(project)
+                self._emit(
+                    project_id,
+                    "compile",
+                    "running",
+                    message=f"已完成 {len(self._compile_done)} / {len(shots)} 段",
+                    shot_index=index,
+                    progress=int(len(self._compile_done) * 100 / max(1, len(shots))),
+                )
+        finally:
+            self._compile_queue = []
+            self._compile_done = []
+        project = self.store.load(project_id)
+        project.setdefault("stages", {})["compile"] = "done"
+        project["compileBatch"] = {"total": len(shots), "done": len(shots), "shotIndex": shots[-1].get("index") or 0}
+        self.store.save(project)
+        self._emit(project_id, "compile", "done", message="全部提示词已生成")
+        return project
 
     # -- script check skip ---------------------------------------------
     def skip_script_check(self, project_id: str) -> dict[str, Any]:
@@ -453,6 +524,34 @@ class DirectorService:
             self._patch_asset(project_id, asset_id, asset)
             return "failed", exc.message
 
+    def set_asset_voice(self, project_id: str, asset_id: str, path: str) -> dict[str, Any]:
+        """Bind or clear a character's voice reference (other roles reject it)."""
+        path = str(path or "").strip()
+
+        def mutate(project: dict[str, Any]) -> dict[str, Any]:
+            items = (project.get("assets") or {}).get("items") or []
+            target = next(
+                (item for item in items if isinstance(item, dict) and str(item.get("id") or "") == asset_id),
+                None,
+            )
+            if target is None:
+                raise DirectorError("资产不存在", "DIRECTOR_ASSET_NOT_FOUND")
+            if str(target.get("role") or "") != "character":
+                raise DirectorError("只有角色资产可以绑定音色参考", "DIRECTOR_VOICE_ROLE_INVALID")
+            if path and not Path(path).is_file():
+                raise DirectorError(f"音色参考文件不存在：{path}", "DIRECTOR_VOICE_MISSING")
+            target["voice"] = normalize_asset_voice({"path": path, "name": Path(path).stem if path else ""}, "character")
+            # A bound voice changes the prompt's <Audio N> labels and the
+            # render's refs, so the compile stage must be rebuilt.
+            stages = project.setdefault("stages", {})
+            if stages.get("compile") in {"done", "confirmed"}:
+                stages["compile"] = "stale"
+            if stages.get("render") in {"done", "confirmed"}:
+                stages["render"] = "stale"
+            return project
+
+        return self.store.update(project_id, mutate)
+
     def _patch_asset(self, project_id: str, asset_id: str, asset: dict[str, Any]) -> dict[str, Any]:
         def mutate(project: dict[str, Any]) -> dict[str, Any]:
             for item in (project.get("assets") or {}).get("items") or []:
@@ -482,6 +581,14 @@ class DirectorService:
                     raise DirectorError(f"第 {shot.get('index')} 段提示词已过期，请重编", "DIRECTOR_PROMPT_STALE")
             if any(str(s.get("status") or "") == "succeeded" for s in shots):
                 raise DirectorError("已有分镜生成完成，如需重跑请先重置渲染", "DIRECTOR_RENDER_LOCKED")
+            for shot in shots:
+                for voice in shot_voice_assets(project, shot):
+                    voice_path = str((voice.get("voice") or {}).get("path") or "").strip()
+                    if voice_path and not Path(voice_path).is_file():
+                        raise DirectorError(
+                            f"第 {shot.get('index')} 段角色音色参考缺失：{voice.get('name')}",
+                            "DIRECTOR_VOICE_MISSING",
+                        )
             try:
                 self.store.output_media_dir(project_id, "shots")
             except OSError as exc:

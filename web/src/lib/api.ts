@@ -387,6 +387,11 @@ export const api = {
       `/api/director/projects/${encodeURIComponent(id)}/shots/${index}/compile`,
       { method: "POST", body: JSON.stringify(body) },
     ),
+  directorCompileAll: (id: string, body: Record<string, unknown> = {}) =>
+    request<{ project: DirectorProject; stage: string }>(
+      `/api/director/projects/${encodeURIComponent(id)}/shots/compile-all`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
   directorScriptSkip: (id: string) =>
     request<{ project: DirectorProject }>(
       `/api/director/projects/${encodeURIComponent(id)}/script/skip`,
@@ -401,6 +406,11 @@ export const api = {
     request<{ project: DirectorProject; started: boolean }>(
       `/api/director/projects/${encodeURIComponent(id)}/assets/${encodeURIComponent(assetId)}/regenerate`,
       { method: "POST", body: JSON.stringify(payload) },
+    ),
+  directorAssetVoice: (id: string, assetId: string, path: string) =>
+    request<{ project: DirectorProject }>(
+      `/api/director/projects/${encodeURIComponent(id)}/assets/${encodeURIComponent(assetId)}/voice`,
+      { method: "PATCH", body: JSON.stringify({ path }) },
     ),
   directorPatchShot: (id: string, index: number, payload: Record<string, unknown>) =>
     request<{ project: DirectorProject }>(

@@ -204,6 +204,35 @@ def test_director_skip_script_check_route(api) -> None:
     assert response.json()["project"]["scriptCheck"]["status"] == "skipped"
 
 
+def test_director_asset_voice_route_binds_for_character_only(api) -> None:
+    client, ctx, tmp_path = api
+    created = client.post(
+        "/api/director/projects",
+        json={"entry": "idea", "title": "音色", "idea": "一句话", "g0": {"aspect": "9:16", "styleBase": "BASE_ANIME"}},
+    )
+    project_id = created.json()["project"]["id"]
+    project = ctx.director.load(project_id)
+    project["assets"]["items"] = [
+        {"id": "a1", "slot": 1, "role": "character", "name": "顾深", "seed": 1, "prompt": "p", "definition": "d"},
+        {"id": "s1", "slot": 2, "role": "scene", "name": "书房", "prompt": "p", "definition": "d"},
+    ]
+    ctx.director.save(project)
+    voice = tmp_path / "gu.wav"
+    voice.write_bytes(b"RIFF")
+    response = client.patch(
+        f"/api/director/projects/{project_id}/assets/a1/voice",
+        json={"path": str(voice)},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["project"]["assets"]["items"][0]["voice"] == {"path": str(voice), "name": "gu"}
+    rejected = client.patch(
+        f"/api/director/projects/{project_id}/assets/s1/voice",
+        json={"path": str(voice)},
+    )
+    assert rejected.status_code == 400
+    assert rejected.json()["error"]["code"] == "DIRECTOR_VOICE_ROLE_INVALID"
+
+
 def test_director_render_requires_confirmed_compile(api) -> None:
     client, _ctx, _tmp = api
     created = client.post(

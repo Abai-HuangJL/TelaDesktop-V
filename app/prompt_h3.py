@@ -531,6 +531,10 @@ def validate_prompt(
         definitions = _section_value(text, "subject_definitions")
         if definitions:
             for item in labels:
+                # Audio labels are voice samples, not visible subjects; requiring
+                # them in subject_definitions would produce a false warning.
+                if item.get("kind") == "audio":
+                    continue
                 if item["label"] not in definitions:
                     warnings.append(f"subject_definitions 未提到 {item['label']}")
         allowed_pictures = {int(item["label"].split()[1].rstrip(">")) for item in labels if item["label"].startswith("<Picture")}

@@ -136,6 +136,38 @@ def test_director_frames_follow_the_actual_duration() -> None:
     assert render_frames(7.0) != shot_frames(7.0)[0]
 
 
+def test_build_shot_spec_attaches_character_voice_after_picture_refs(tmp_path) -> None:
+    project = _project()
+    voice = tmp_path / "linwan.wav"
+    voice.write_bytes(b"RIFF")
+    project["assets"]["items"][0]["voice"] = {"path": str(voice), "name": "linwan"}
+    shot = {
+        "index": 1,
+        "title": "摊牌",
+        "durationS": 8.0,
+        "subjectIds": ["a1"],
+        "cuts": [{"n": 1, "at": 0.0, "framing": "medium", "angle": "side-45", "camera": "static", "action": "x.", "dialogue": [{"speaker": "a1", "text": "你早就知道了。"}]}],
+        "prompt": {"text": "subject_definitions:\n..."},
+    }
+    spec, _issues = build_shot_spec(
+        project,
+        shot,
+        refs=[{"path": "D:/out/assets/character/01_character.png", "name": "顾深"}],
+        out_dir="D:/out/shots",
+    )
+    assert [item["kind"] for item in spec["refs"]] == ["image", "audio"]
+    assert spec["refs"][1]["path"] == str(voice)
+    assert spec["audio"] == {"mode": "generate", "path": ""}
+
+
+def test_build_shot_spec_omits_voices_for_non_participants() -> None:
+    project = _project()
+    project["assets"]["items"][0]["voice"] = {"path": "D:/v/gu.wav", "name": "gu"}
+    shot = {"index": 1, "title": "空镜", "durationS": 5.0, "subjectIds": ["a2"], "cuts": [], "prompt": {"text": "x"}}
+    spec, _issues = build_shot_spec(project, shot, refs=[{"path": "D:/a.png", "name": "a"}], out_dir="D:/out")
+    assert [item["kind"] for item in spec["refs"]] == ["image"]
+
+
 def test_build_shot_spec_can_disable_self_lift_and_change_megapixels() -> None:
     project = _project()
     project["render"].update({"megapixels": 0.8, "selfLift": {"enabled": False, "stage1Steps": 5, "scale": 2.0}})

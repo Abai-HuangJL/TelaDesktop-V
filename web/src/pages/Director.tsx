@@ -10,6 +10,7 @@ import {
   FileDown,
   Film,
   Images,
+  Mic,
   Layers,
   ListTree,
   LockKeyhole,
@@ -240,6 +241,8 @@ export function DirectorPage({
   const [anchorName, setAnchorName] = useState("");
   const [anchorPrompt, setAnchorPrompt] = useState("");
   const [edit, setEdit] = useState<Record<string, { seed: string; prompt: string }>>({});
+  const [voiceBusy, setVoiceBusy] = useState<string>("");
+  const [compileAllBusy, setCompileAllBusy] = useState(false);
 
   useEffect(() => {
     if (!project) return;
@@ -384,6 +387,55 @@ export function DirectorPage({
   };
 
   const saveG0 = (patch: Record<string, unknown>) => call(() => api.directorPatch(projectId, patch));
+
+  const pickVoice = async (asset: DirectorAsset) => {
+    if (voiceBusy) return;
+    try {
+      const picked = await api.pick({
+        kind: "file",
+        title: `选择角色音色参考：${asset.name}`,
+        filters: [{ label: "音频", pattern: "*.wav;*.mp3;*.flac;*.m4a;*.aac;*.ogg;*.opus" }],
+      });
+      const path = picked.paths[0] || "";
+      if (!path) return;
+      setVoiceBusy(asset.id);
+      await api.directorAssetVoice(projectId, asset.id, path);
+      toast.success("已绑定音色参考", asset.name);
+      void queryClient.invalidateQueries({ queryKey: ["director-project", projectId] });
+    } catch (error) {
+      toast.error("绑定音色失败", errorText(error));
+    } finally {
+      setVoiceBusy("");
+    }
+  };
+
+  const clearVoice = async (asset: DirectorAsset) => {
+    if (voiceBusy) return;
+    setVoiceBusy(asset.id);
+    try {
+      await api.directorAssetVoice(projectId, asset.id, "");
+      toast.success("已移除音色参考", asset.name);
+      void queryClient.invalidateQueries({ queryKey: ["director-project", projectId] });
+    } catch (error) {
+      toast.error("移除音色失败", errorText(error));
+    } finally {
+      setVoiceBusy("");
+    }
+  };
+
+  const compileAll = async () => {
+    if (compileAllBusy || !canStage("compile")) return;
+    setCompileAllBusy(true);
+    try {
+      await api.directorCompileAll(projectId, { thinking: thinkingLevel });
+      toast.success("全部提示词已生成");
+    } catch (error) {
+      if (!isCancelled(error)) toast.error("一键生成失败", errorText(error));
+    } finally {
+      setCompileAllBusy(false);
+      void queryClient.invalidateQueries({ queryKey: ["director-project", projectId] });
+    }
+  };
   const confirm = (name: StageKey) =>
     act.mutate(() => api.directorConfirm(projectId, name), {
       onSuccess: () => {
@@ -917,7 +969,7 @@ export function DirectorPage({
             {project.assets.items.length === 0 ? (
               <EmptyState title="还没有资产清单" description="先「抽取资产」。" />
             ) : (
-              <table className="director-table">
+              <table className="director-table director-asset-table">
                 <thead>
                   <tr>
                     <th>槽位</th>
@@ -926,6 +978,7 @@ export function DirectorPage({
                     <th>seed</th>
                     <th>状态</th>
                     <th>预览</th>
+                    <th>音色参考</th>
                     <th>操作</th>
                   </tr>
                 </thead>
@@ -966,6 +1019,53 @@ export function DirectorPage({
                           </button>
                         ) : (
                           <span className="muted small">—</span>
+                        )}
+                      </td>
+                      <td className="director-voice-cell">
+                        {item.role === "character" ? (
+                          item.voice?.path ? (
+                            <div className="director-voice">
+                              <span className="director-voice-name" title={item.voice.path}>
+                                {item.voice.name || "音色参考"}
+                              </span>
+                              <audio
+                                className="director-voice-player"
+                                controls
+                                controlsList="nodownload"
+                                preload="metadata"
+                                src={api.mediaUrl(item.voice.path)}
+                              />
+                              <div className="row gap-1">
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  loading={voiceBusy === item.id}
+                                  onClick={() => void pickVoice(item)}
+                                >
+                                  更换
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  disabled={voiceBusy === item.id}
+                                  onClick={() => void clearVoice(item)}
+                                >
+                                  移除
+                                </Button>
+                              </div>
+                            </div>
+                          ) : (
+                            <Button
+                              size="sm"
+                              icon={<Mic size={13} />}
+                              loading={voiceBusy === item.id}
+                              onClick={() => void pickVoice(item)}
+                            >
+                              添加音色
+                            </Button>
+                          )
+                        ) : (
+                          <span className="muted small">仅角色可绑定</span>
                         )}
                       </td>
                       <td>
@@ -1145,19 +1245,45 @@ export function DirectorPage({
       )}
 
       {stage === "compile" && (
-        <StageCard icon={<Wand2 size={15} />} title="H3 提示词" hint="逐段编译 · 可手改正文 · 编译前保留过期提示">
+        <StageCard
+          icon={<Wand2 size={15} />}
+          title="H3 提示词"
+          hint="逐段生成 · 可手改正文 · 过期后需重新生成"
+          headExtra={
+            <Button
+              size="sm"
+              variant="primary"
+              icon={<Wand2 size={14} />}
+              loading={compileAllBusy}
+              disabled={!canStage("compile") || project.shots.length === 0 || compileAllBusy}
+              onClick={() => void compileAll()}
+            >
+              一键生成全部
+            </Button>
+          }
+        >
           {project.shots.length === 0 ? (
               <EmptyState title="没有分镜段" description="先完成分镜。" />
             ) : (
               <div className="director-stack">
                 {project.shots.map((shot) => (
-                  <div key={shot.index} className="wb-card">
+                  <div key={shot.index} className="wb-card director-shot-card">
                     <header className="wb-card-head">
                       <strong>
                         段 {shot.index} · {shot.title}
                       </strong>
                       {shot.prompt.stale && <Badge tone="warn">过期</Badge>}
                       {shot.prompt.defects.length > 0 && <Badge tone="danger">{shot.prompt.defects.length} 缺陷</Badge>}
+                      <Button
+                        size="sm"
+                        className="director-shot-generate"
+                        icon={<Wand2 size={13} />}
+                        loading={act.isPending && !compileAllBusy}
+                        disabled={!canStage("compile") || compileAllBusy}
+                        onClick={() => call(() => api.directorCompile(projectId, shot.index, { thinking: thinkingLevel }))}
+                      >
+                        生成
+                      </Button>
                     </header>
                     <div className="wb-card-body">
                       <textarea
@@ -1187,16 +1313,6 @@ export function DirectorPage({
                           call(() => api.directorPatchShot(projectId, shot.index, { promptText: event.target.value }))
                         }
                       />
-                      <div className="row gap-2">
-                        <Button
-                          size="sm"
-                          loading={act.isPending}
-                          disabled={!canStage("compile")}
-                          onClick={() => call(() => api.directorCompile(projectId, shot.index, { thinking: thinkingLevel }))}
-                        >
-                          编译
-                        </Button>
-                      </div>
                     </div>
                   </div>
                 ))}
@@ -1218,8 +1334,8 @@ export function DirectorPage({
           icon={<Clapperboard size={15} />}
           title="渲染"
           hint="基础模型 · 分辨率 · SelfLift · 逐段状态"
-          headExtra={
-            <div className="render-combo">
+        >
+            <div className="render-combo render-combo-row">
               <span className="render-combo-title">生成模型组合</span>
               <span title={selectedRenderCheckpoint?.name || "默认主模型"}>
                 <Badge tone="accent" className="render-combo-badge">
@@ -1240,16 +1356,15 @@ export function DirectorPage({
               <Badge tone="neutral">DiT {project.render.quantDit || renderFixed?.quantDit || "int8"}</Badge>
               <Button
                 size="sm"
-                variant="secondary"
-                icon={<BookOpen size={14} />}
+                variant="primary"
+                className="render-read-btn"
+                icon={<BookOpen size={15} />}
                 disabled={renderProfileQuery.isLoading}
                 onClick={() => setRenderReadOpen(true)}
               >
                 必读
               </Button>
             </div>
-          }
-        >
             <div className="render-settings-row">
               <RenderSettings
                 project={project}

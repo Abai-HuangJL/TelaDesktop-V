@@ -1989,6 +1989,7 @@ export interface DirectorAsset {
   definition: string;
   usage: string;
   anchor: string;
+  voice: { path: string; name: string };
   textOnly: boolean;
   status: string;
   error: string;

@@ -417,6 +417,10 @@ class DirectorAssetActionPayload(BaseModel):
     prompt: str | None = None
 
 
+class DirectorAssetVoicePayload(BaseModel):
+    path: str = ""
+
+
 class DirectorShotPatchPayload(BaseModel):
     title: str | None = None
     durationS: float | None = None
@@ -3732,6 +3736,16 @@ def create_app(ctx: AppContext) -> FastAPI:
         started = await run_in_threadpool(lambda: ctx.directorservice.start_assets(project_id, asset_id))
         return {"project": started, "started": True}
 
+    @app.patch("/api/director/projects/{project_id}/assets/{asset_id}/voice")
+    async def director_asset_voice(
+        project_id: str, asset_id: str, payload: DirectorAssetVoicePayload
+    ) -> dict[str, Any]:
+        return {
+            "project": await run_in_threadpool(
+                lambda: ctx.directorservice.set_asset_voice(project_id, asset_id, payload.path)
+            )
+        }
+
     @app.post("/api/director/projects/{project_id}/shots/split")
     async def director_shots_split(project_id: str, payload: DirectorStagePayload | None = None) -> dict[str, Any]:
         body = payload.model_dump() if payload else {}
@@ -3744,6 +3758,14 @@ def create_app(ctx: AppContext) -> FastAPI:
         body = payload.model_dump() if payload else {}
         body["shotIndex"] = shot_index
         return await run_in_threadpool(lambda: ctx.directorservice.generate_stage(project_id, "compile", body))
+
+    @app.post("/api/director/projects/{project_id}/shots/compile-all")
+    async def director_shots_compile_all(
+        project_id: str, payload: DirectorStagePayload | None = None
+    ) -> dict[str, Any]:
+        body = payload.model_dump() if payload else {}
+        project = await run_in_threadpool(lambda: ctx.directorservice.compile_all(project_id, body))
+        return {"project": project, "stage": "compile"}
 
     @app.patch("/api/director/projects/{project_id}/shots/{shot_index}")
     async def director_shot_patch(
@@ -4065,6 +4087,7 @@ def create_app(ctx: AppContext) -> FastAPI:
             ctx.media.allows(path, roots)
             or _draft_references(ctx, path)
             or _mv_references(ctx, path)
+            or _director_references(ctx, path)
             or _job_artifact(ctx, path)
         )
         if not allowed:
@@ -5053,6 +5076,28 @@ def _mv_references(ctx: AppContext, raw: str) -> bool:
         candidates.append(final.get("path"))
         for candidate in candidates:
             if candidate and _normalize_path(candidate) == wanted:
+                return True
+    return False
+
+
+def _director_references(ctx: AppContext, raw: str) -> bool:
+    """True when a director project references this file (asset voice / images)."""
+    wanted = _normalize_path(raw)
+    if not wanted:
+        return False
+    for item in ctx.director.list():
+        try:
+            project = ctx.director.load(str(item["id"]))
+        except DirectorError:
+            continue
+        for asset in (project.get("assets") or {}).get("items") or []:
+            if not isinstance(asset, dict):
+                continue
+            candidates = [
+                (asset.get("image") or {}).get("path"),
+                (asset.get("voice") or {}).get("path"),
+            ]
+            if any(candidate and _normalize_path(candidate) == wanted for candidate in candidates):
                 return True
     return False
 

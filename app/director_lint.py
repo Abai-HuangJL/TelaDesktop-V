@@ -24,6 +24,7 @@ _SHOT_RE = re.compile(r"\[Shot\s*(\d+)\]")
 _TS_RE = re.compile(r"At\s+(\d{1,2}):(\d{2})\.(\d{3}),")
 _TS_SEC_RE = re.compile(r"At\s+\d+(?:\.\d+)?s,")
 _PICTURE_RE = re.compile(r"<Picture\s+(\d+)>")
+_AUDIO_RE = re.compile(r"<Audio\s+(\d+)>")
 _SUBJECT_RE = re.compile(r"<Subject\s+(\d+)>")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 _DIALOGUE_RE = re.compile(r"<d>")
@@ -92,7 +93,12 @@ def _words(text: str) -> int:
     return len([word for word in re.split(r"\s+", text or "") if word])
 
 
-def lint_prompt(text: str, duration_s: float, labels: list[str] | None = None) -> dict[str, Any]:
+def lint_prompt(
+    text: str,
+    duration_s: float,
+    labels: list[str] | None = None,
+    audio_labels: list[str] | None = None,
+) -> dict[str, Any]:
     """Lint one compiled Ref2VA prompt. Returns fails/warns/issues."""
     issues: list[dict[str, Any]] = []
     labels = labels or []
@@ -131,6 +137,10 @@ def lint_prompt(text: str, duration_s: float, labels: list[str] | None = None) -
     for value in {int(v) for v in _SUBJECT_RE.findall(body)}:
         if value not in defined:
             issues.append(_issue("block", "D_LINT_LABEL", f"引用了未定义的 <Subject {value}>"))
+    allowed_audio = {int(label.split()[1].rstrip(">")) for label in (audio_labels or []) if label.startswith("<Audio")}
+    for value in {int(v) for v in _AUDIO_RE.findall(text)}:
+        if allowed_audio and value not in allowed_audio:
+            issues.append(_issue("block", "D_LINT_AUDIO", f"引用了未提供的 <Audio {value}>"))
     if _CJK_RE.search(body) and _DIALOGUE_RE.search(body):
         for match in re.finditer(r"<d>", body):
             if not _DIALOGUE_OPEN_RE.match(body, match.start()):
@@ -172,6 +182,8 @@ def lint_prompt(text: str, duration_s: float, labels: list[str] | None = None) -
 
 def lint_project(project: dict[str, Any]) -> dict[str, Any]:
     """Lint every shot and check film-wide slot consistency."""
+    from .director import shot_voice_assets
+
     items = [item for item in ((project.get("assets") or {}).get("items") or []) if isinstance(item, dict)]
     with_slot = sorted([item for item in items if item.get("slot")], key=lambda item: int(item["slot"]))
     labels = [f"<Picture {int(item['slot'])}>" for item in with_slot]
@@ -185,7 +197,8 @@ def lint_project(project: dict[str, Any]) -> dict[str, Any]:
             continue
         index = int(shot.get("index") or 0)
         text = str((shot.get("prompt") or {}).get("text") or "")
-        result = lint_prompt(text, float(shot.get("durationS") or 0), labels)
+        audio_labels = [f"<Audio {index}>" for index in range(1, len(shot_voice_assets(project, shot)) + 1)]
+        result = lint_prompt(text, float(shot.get("durationS") or 0), labels, audio_labels)
         for item in result["issues"]:
             item["shotIndex"] = index
             issues.append(item)

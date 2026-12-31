@@ -294,6 +294,105 @@ def test_render_shot_uses_generated_audio_and_slot_refs(tmp_path: Path, monkeypa
     assert final_path.is_file()
 
 
+def test_asset_voice_binding_validates_role_and_file(tmp_path: Path) -> None:
+    store, service, _runner, _jobs = _service(tmp_path)
+    project = _project(store)
+    project["assets"]["items"].append(
+        {
+            "id": "p1",
+            "slot": 2,
+            "role": "prop",
+            "name": "道具",
+            "seed": None,
+            "aspect": "1:1",
+            "megapixels": 1.0,
+            "prompt": "A prop",
+            "definition": "A prop.",
+            "usage": "",
+            "anchor": "",
+            "voice": {"path": "", "name": ""},
+            "textOnly": False,
+            "status": "pending",
+            "error": "",
+            "image": {"raw": "", "path": "", "width": 0, "height": 0, "scale": 2},
+        }
+    )
+    store.save(project)
+    voice = tmp_path / "voice.wav"
+    voice.write_bytes(b"RIFF")
+    with pytest.raises(DirectorError) as caught:
+        service.set_asset_voice(project["id"], "a1", str(tmp_path / "missing.wav"))
+    assert caught.value.code == "DIRECTOR_VOICE_MISSING"
+    with pytest.raises(DirectorError) as caught:
+        service.set_asset_voice(project["id"], "p1", str(voice))
+    assert caught.value.code == "DIRECTOR_VOICE_ROLE_INVALID"
+    updated = service.set_asset_voice(project["id"], "a1", str(voice))
+    item = updated["assets"]["items"][0]
+    assert item["voice"] == {"path": str(voice), "name": "voice"}
+
+
+def test_render_rejects_a_missing_voice_reference(tmp_path: Path) -> None:
+    store, service, _runner, _jobs = _service(tmp_path)
+    project = _project(store)
+    project["assets"]["items"][0]["voice"] = {"path": str(tmp_path / "gone.wav"), "name": "gone"}
+    project["stages"].update({"g0": "confirmed", "compile": "confirmed"})
+    project["shots"] = [
+        {
+            "index": 1,
+            "title": "段1",
+            "durationS": 8.0,
+            "subjectIds": ["a1"],
+            "cuts": [],
+            "prompt": {"text": "subject_definitions:\n..."},
+        }
+    ]
+    store.save(project)
+    with pytest.raises(DirectorError) as caught:
+        service.start_render(project["id"])
+    assert caught.value.code == "DIRECTOR_VOICE_MISSING"
+
+
+def test_compile_all_walks_every_shot_and_stops_on_failure(tmp_path: Path) -> None:
+    store, service, _runner, _jobs = _service(tmp_path)
+
+    class FakePrompts:
+        class _Settings:
+            def section(self, name: str) -> dict:
+                return {}
+
+        settings = _Settings()
+
+        def __init__(self) -> None:
+            self.calls: list[int] = []
+
+        def generate_director_stage(self, payload: dict, *, render_busy: bool = False) -> dict:
+            self.calls.append(int(payload["shotIndex"]))
+            if int(payload["shotIndex"]) == 2:
+                raise LlmError("LLM_BUSY", "模拟失败")
+            return {
+                "requestId": "r",
+                "stage": "compile",
+                "data": {"prompt": {"text": "x", "defects": [], "charCount": 1}},
+                "defects": [],
+                "warnings": [],
+            }
+
+    prompts = FakePrompts()
+    service.prompts = prompts
+    project = _project(store)
+    project["stages"]["g0"] = "confirmed"
+    project["shots"] = [
+        {"index": 1, "title": "一", "durationS": 5.0, "subjectIds": [], "cuts": [], "prompt": {"text": ""}},
+        {"index": 2, "title": "二", "durationS": 5.0, "subjectIds": [], "cuts": [], "prompt": {"text": ""}},
+        {"index": 3, "title": "三", "durationS": 5.0, "subjectIds": [], "cuts": [], "prompt": {"text": ""}},
+    ]
+    store.save(project)
+    with pytest.raises(LlmError):
+        service.compile_all(project["id"], {})
+    assert prompts.calls == [1, 2]
+    assert store.load(project["id"])["stages"]["compile"] == "failed"
+
+
 def test_export_feed_writes_three_files(tmp_path: Path) -> None:
     store, service, _runner, _jobs = _service(tmp_path)
     project = _project(store)

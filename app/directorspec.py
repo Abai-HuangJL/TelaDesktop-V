@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from .director import DirectorError
+from .director import DirectorError, shot_voice_assets
 from .minimal import build_minimal_spec
 from .models import engine_model_value, find_model
 from .spec import frames_for_duration, prepare_spec
@@ -171,6 +171,14 @@ def build_shot_spec(
         for item in refs
         if str(item.get("path") or "")
     ]
+    # Character voice references ride the same slot order as the prompt
+    # compiler's <Audio N> labels. Audio never occupies a picture slot, and
+    # audio.mode stays ``generate`` so a voice sample is a timbre reference
+    # rather than the finished track.
+    for voice in shot_voice_assets(project, shot):
+        path = str((voice.get("voice") or {}).get("path") or "").strip()
+        if path:
+            spec["refs"].append({"kind": "audio", "path": path, "name": str(voice.get("name") or "")})
     spec["audio"] = {"mode": "generate", "path": ""}
     spec["prompt"] = {"text": prompt, "negative": "", "fileMode": True}
     output = spec.setdefault("output", {})

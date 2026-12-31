@@ -284,6 +284,29 @@ def test_compile_plan_labels_follow_slots_and_brief_has_no_field_names() -> None
     assert "DIRECTOR CONTRACT" in system
 
 
+def test_compile_plan_adds_audio_labels_for_bound_character_voices(tmp_path) -> None:
+    project = _project()
+    voice = tmp_path / "gu.wav"
+    voice.write_bytes(b"RIFF")
+    project["assets"]["items"][0]["voice"] = {"path": str(voice), "name": "gu"}
+    shot = {
+        "index": 1,
+        "title": "摊牌",
+        "durationS": 8.0,
+        "subjectIds": ["a1"],
+        "anchorIds": [],
+        "cuts": [
+            {"n": 1, "at": 0.0, "framing": "medium", "angle": "side-45", "camera": "static", "action": "He speaks.", "dialogue": [{"speaker": "a1", "text": "你早就知道了。"}]}
+        ],
+    }
+    plan = director_prompt.compile_plan({"stage": "compile", "project": project, "shot": shot, "settings": {}})
+    assert [item["label"] for item in plan["labels"]] == ["<Picture 1>", "<Audio 1>"]
+    assert plan["audioLabels"] == ["<Audio 1>"]
+    user = plan["messages"][1]["content"]
+    assert "<Audio 1>" in user
+    assert "voices:" in user
+
+
 def test_format_feed_package_three_files() -> None:
     project = _project()
     project["render"] = {"aspect": "9:16", "megapixels": 0.5, "selfLift": {"enabled": True, "scale": 2.0}}

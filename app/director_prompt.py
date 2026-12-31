@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from . import paths
-from .director import DirectorError, asset_is_text_only, normalize_assets
+from .director import DirectorError, asset_is_text_only, normalize_assets, shot_voice_assets
 from .prompt_h3 import labels_for, sanitize_asset_briefs
 
 STAGES = ("outline", "script", "assets", "shots", "compile")
@@ -129,12 +129,22 @@ def _asset_brief_for_llm(project: dict[str, Any]) -> list[dict[str, Any]]:
 def _user_for_stage(stage: str, payload: dict[str, Any]) -> str:
     project = _project(payload)
     g0 = project.get("g0") or {}
+    voice_lines = [
+        f"- {item.get('name')}: {((item.get('voice') or {}).get('name') or (item.get('voice') or {}).get('path') or '')}"
+        for item in ((project.get("assets") or {}).get("items") or [])
+        if isinstance(item, dict)
+        and str(item.get("role") or "") == "character"
+        and str((item.get("voice") or {}).get("path") or "").strip()
+    ]
     lines = [
         "PROJECT",
         f"title: {project.get('title') or ''}",
         f"entry: {project.get('entry') or ''}",
         f"g0: {json.dumps(g0, ensure_ascii=False)}",
     ]
+    if voice_lines:
+        lines.append("character_voices (a character with a voice reference is set up for an <Audio N> label at compile):")
+        lines.extend(voice_lines)
     space = project.get("space") or {}
     if space:
         lines.append(f"space: {json.dumps(space, ensure_ascii=False)}")
@@ -591,8 +601,10 @@ DIRECTOR_CONTRACT = """DIRECTOR CONTRACT (spatial anchor and H3 discipline)
 - Atmosphere layers: light direction, light quality, air medium, three-colour palette, foreground + depth, material highlight. Write them in the first shot's line.
 - Each shot line is at most 70 words. End each shot line with a positive hold sentence. The first line starts with [Shot 1] and no timestamp; later lines start with At MM:SS.mmm,.
 - Body text is English only. Dialogue stays inside <d>[Chinese] ... </d>; speaker identity and tone go outside the tag.
+- When voices are listed in the brief and Audio labels are available, name the matching <Audio N> for each speaking character in the shot line (for example "in a warm, low voice matching <Audio 1>") and in overall_soundscape/retention_analysis; never assign a character's audio label to another speaker.
 - Six sections, exact order: subject_definitions, summary, retention_analysis, detailed_description, overall_soundscape, non_diegetic_music.
-- Reference definitions: one line per picture label (Subject N is the ... in Picture N: visible traits only). Picture N is the slot number; never invent labels."""
+- Reference definitions: one line per picture label (Subject N is the ... in Picture N: visible traits only). Picture N is the slot number; never invent labels.
+- Audio labels: an <Audio N> reference is a character's voice sample. Mention it only as a voice/timbre reference for the matching speaker; it carries no visual information and must not appear in subject_definitions as a picture."""
 
 
 def format_compile_brief(project: dict[str, Any], shot: dict[str, Any]) -> str:
@@ -609,6 +621,15 @@ def format_compile_brief(project: dict[str, Any], shot: dict[str, Any]) -> str:
         "space: " + json.dumps(space, ensure_ascii=False),
         "subjects: " + json.dumps([assets.get(str(s), {"id": s, "name": str(s)}) for s in (shot.get("subjectIds") or [])], ensure_ascii=False),
     ]
+    voices = shot_voice_assets(project, shot)
+    if voices:
+        lines.append(
+            "voices: "
+            + json.dumps(
+                [{"name": str(item.get("name") or ""), "audio": str((item.get("voice") or {}).get("name") or "")} for item in voices],
+                ensure_ascii=False,
+            )
+        )
     anchors = [assets.get(str(s)) for s in (shot.get("anchorIds") or [])]
     anchors = [item for item in anchors if isinstance(item, dict)]
     if anchors:
@@ -659,8 +680,26 @@ def compile_plan(payload: dict[str, Any], settings: dict[str, Any] | None = None
         }
         for item in with_slot
     ]
+    voices = shot_voice_assets(project, shot)
+    for item in voices:
+        refs.append(
+            {
+                "kind": "audio",
+                "path": str((item.get("voice") or {}).get("path") or ""),
+                # The label note is the character name so the compile brief and
+                # the Audio N slot map back to the same person.
+                "name": str(item.get("name") or ""),
+            }
+        )
     spec = {"mode": "ref2va-multi", "refs": refs}
     labels = labels_for(spec, "Ref2VA")
+    audio_labels = {
+        str((item.get("name") or "")): next(
+            (label["label"] for label in labels if label["kind"] == "audio" and label["note"] == str((item.get("name") or ""))),
+            "",
+        )
+        for item in voices
+    }
     asset_briefs = [
         {
             "label": f"<Picture {int(item['slot'])}>",
@@ -671,6 +710,17 @@ def compile_plan(payload: dict[str, Any], settings: dict[str, Any] | None = None
         for item in with_slot
         if str(item.get("definition") or "").strip()
     ]
+    for item in voices:
+        label = audio_labels.get(str(item.get("name") or ""), "")
+        if label:
+            asset_briefs.append(
+                {
+                    "label": label,
+                    "kind": "audio",
+                    "name": str(item.get("name") or ""),
+                    "text": f"Voice reference for {item.get('name') or 'this character'}: use this timbre and speech delivery only when this character speaks; it is not a visual reference and must not change the character's appearance.",
+                }
+            )
     asset_briefs, _truncated = sanitize_asset_briefs(asset_briefs, labels)
     text_only = [
         {
@@ -706,6 +756,7 @@ def compile_plan(payload: dict[str, Any], settings: dict[str, Any] | None = None
     return {
         "messages": messages,
         "labels": labels,
+        "audioLabels": [str(label["label"]) for label in labels if label.get("kind") == "audio"],
         "seconds": seconds,
         "shots": shots,
         "assetBriefsTruncated": _truncated,

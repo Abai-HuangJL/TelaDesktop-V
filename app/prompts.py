@@ -727,6 +727,7 @@ class PromptService:
         base_messages = list(messages)
         labels = plan["labels"]
         label_strings = [str(item.get("label") or "") if isinstance(item, dict) else str(item) for item in labels]
+        audio_labels = [str(item) for item in plan.get("audioLabels") or []]
         seconds = float(plan["seconds"])
         shots = int(plan["shots"])
         best: tuple[dict[str, Any], ChatResult, list[Any]] | None = None
@@ -750,7 +751,7 @@ class PromptService:
                 output_language="en",
             )
             defects = list(prompt.get("defects") or [])
-            lint = director_lint.lint_prompt(prompt.get("text") or "", seconds, label_strings)
+            lint = director_lint.lint_prompt(prompt.get("text") or "", seconds, label_strings, audio_labels)
             # The blocking lint subset runs here too, so an over-long shot or a
             # missing freeze line is repaired by the model instead of failing
             # only at the compile confirmation gate.

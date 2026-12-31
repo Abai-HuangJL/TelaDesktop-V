@@ -198,6 +198,54 @@ def asset_is_text_only(raw: dict[str, Any]) -> bool:
     return raw.get("slot") in (None, "")
 
 
+def normalize_asset_voice(raw: Any, role: str) -> dict[str, str]:
+    """A character's optional voice reference; other roles never carry one."""
+    if role != "character" or not isinstance(raw, dict):
+        return {"path": "", "name": ""}
+    path = str(raw.get("path") or "").strip()
+    if not path:
+        return {"path": "", "name": ""}
+    name = str(raw.get("name") or "").strip() or Path(path).name
+    return {"path": path, "name": name}
+
+
+def shot_voice_assets(project: dict[str, Any], shot: dict[str, Any], *, limit: int = 3) -> list[dict[str, Any]]:
+    """Characters with a bound voice that participate in this shot.
+
+    A shot's audio references follow the engine's ``<Audio N>`` slots, so the
+    selection must be deterministic and identical for prompt compilation and
+    rendering: participants are the shot's subject ids plus every dialogue
+    speaker; order follows the asset slot order (then stored item order).
+    H3 accepts at most three audio references per call.
+    """
+    items = [
+        item
+        for item in ((project.get("assets") or {}).get("items") or [])
+        if isinstance(item, dict)
+    ]
+    participants: set[str] = {str(value) for value in (shot.get("subjectIds") or []) if str(value)}
+    for cut in shot.get("cuts") or []:
+        if not isinstance(cut, dict):
+            continue
+        for line in cut.get("dialogue") or []:
+            if isinstance(line, dict) and str(line.get("speaker") or ""):
+                participants.add(str(line.get("speaker")))
+    candidates = [
+        item
+        for item in items
+        if str(item.get("role") or "") == "character"
+        and str(item.get("id") or "") in participants
+        and str((item.get("voice") or {}).get("path") or "").strip()
+    ]
+    candidates.sort(
+        key=lambda item: (
+            int(item.get("slot") or 10_000),
+            items.index(item),
+        )
+    )
+    return candidates[: max(0, int(limit))]
+
+
 def normalize_assets(items: Any, *, aspect: str = "9:16", start_index: int = 0) -> dict[str, Any]:
     """Compact slots to ``1..9`` (in list order) and downgrade overflow entries."""
     source = [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
@@ -225,6 +273,7 @@ def normalize_assets(items: Any, *, aspect: str = "9:16", start_index: int = 0) 
             "definition": str(raw.get("definition") or ""),
             "usage": str(raw.get("usage") or ""),
             "anchor": str(raw.get("anchor") or "") if role == "frame" else "",
+            "voice": normalize_asset_voice(raw.get("voice"), role),
             "textOnly": explicit_text_only,
             "status": "text-only" if explicit_text_only else str(raw.get("status") or "pending"),
             "error": "",
