@@ -224,6 +224,9 @@ export const api = {
     request<AudioTrimResult>("/api/audio/trim", { method: "POST", body: JSON.stringify(payload) }),
   audioFileUrl: (jobId: string, name: string) =>
     `/api/audio/jobs/${encodeURIComponent(jobId)}/files/${encodeURIComponent(name)}`,
+  /** Raw text of one audio product (transcript.txt / transcript.srt). */
+  audioFileText: (jobId: string, name: string) =>
+    request<string>(`/api/audio/jobs/${encodeURIComponent(jobId)}/files/${encodeURIComponent(name)}`),
   saveAudioFile: (jobId: string, name: string, path: string) =>
     request<{ ok: boolean; path: string; sizeBytes: number }>(
       `/api/audio/jobs/${encodeURIComponent(jobId)}/save`,

@@ -402,6 +402,8 @@ export interface AudioAsrRequest {
   language: string;
   outputFormat: "text" | "srt";
   title?: string;
+  /** Known lyrics; when set the job aligns them to the audio (always returns SRT). */
+  lyricsText?: string;
 }
 
 export interface AudioCloneRequest {
@@ -434,6 +436,8 @@ export interface AudioTrimRequest {
   sourcePath: string;
   startSec: number;
   endSec: number;
+  /** Keep the source sample rate / channels instead of 16 kHz mono (music). */
+  preserveQuality?: boolean;
 }
 
 export interface AudioTrimResult {

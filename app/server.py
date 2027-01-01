@@ -195,6 +195,9 @@ class AudioAsrPayload(BaseModel):
     language: str = "auto"
     outputFormat: str = "text"
     title: str = ""
+    # Known lyrics: when non-empty the job becomes a forced alignment
+    # (``--task align``) and always returns per-line ``transcript.srt``.
+    lyricsText: str = ""
 
 
 class AudioClonePayload(BaseModel):
@@ -229,6 +232,9 @@ class AudioTrimPayload(BaseModel):
     sourcePath: str = ""
     startSec: float = 0.0
     endSec: float = 0.0
+    # Speech pipelines want 16 kHz mono, but a music track that keeps feeding a
+    # rendered soundtrack must not be resampled: MV trimming sets this to true.
+    preserveQuality: bool = False
 
 
 class CredentialsPayload(BaseModel):
@@ -2541,6 +2547,7 @@ def create_app(ctx: AppContext) -> FastAPI:
                 language=payload.language,
                 output_format=payload.outputFormat,
                 title=payload.title,
+                lyrics_text=payload.lyricsText,
             )
         )
         return {"job": job}
@@ -2605,6 +2612,7 @@ def create_app(ctx: AppContext) -> FastAPI:
                         start,
                         end,
                         ffprobe=ffprobe,
+                        preserve=bool(payload.preserveQuality),
                     )
                 )
             duration = source_duration(ffprobe, target)

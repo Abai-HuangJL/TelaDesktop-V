@@ -322,6 +322,15 @@ class PromptService:
                 raise MvPromptError("模型没有返回可解析的分镜 JSON", "MV_STORYBOARD_NOT_JSON")
             if best.defects:
                 first = best.defects[0]
+                # The rejected draft is the only evidence of what the model actually
+                # wrote; keep a truncated copy in the log so a tag-format problem
+                # (e.g. full-width `（S1）`) can be diagnosed without a rerun.
+                log.warning(
+                    "MV storyboard rejected after %s attempt(s): %s | draft head: %s",
+                    attempts,
+                    first.get("code"),
+                    (last_content or "")[:3000],
+                )
                 raise MvPromptError(
                     "分镜 JSON 未通过校验，请重新生成",
                     "MV_STORYBOARD_INVALID",
