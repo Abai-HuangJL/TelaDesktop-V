@@ -48,6 +48,9 @@ import type {
   MvPromptValidateRequest,
   MvPromptValidation,
   MvRenderSettings,
+  MvSkill,
+  MvSkillRequest,
+  MvSkillSummary,
   MvStoryboardRequest,
   MvStoryboardResponse,
   Preset,
@@ -294,6 +297,23 @@ export const api = {
     }),
   mvCancelStoryboard: () =>
     request<{ cancelled: boolean }>("/api/mv/storyboard/cancel", { method: "POST" }),
+  mvSkills: () => request<{ skills: MvSkillSummary[] }>("/api/mv/skills"),
+  mvSkill: (id: string) =>
+    request<{ skill: MvSkill }>(`/api/mv/skills/${encodeURIComponent(id)}`),
+  mvSkillSave: (payload: MvSkillRequest) =>
+    request<{ skill: MvSkill }>("/api/mv/skills", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  mvSkillDelete: (id: string) =>
+    request<{ deleted: boolean }>(`/api/mv/skills/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  mvSkillImport: (path: string) =>
+    request<{ skill: MvSkill }>("/api/mv/skills/import", {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    }),
   mvValidatePrompt: (payload: MvPromptValidateRequest) =>
     request<MvPromptValidation>("/api/mv/prompt/validate", {
       method: "POST",

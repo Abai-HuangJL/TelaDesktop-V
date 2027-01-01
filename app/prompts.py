@@ -223,6 +223,8 @@ class PromptService:
         *,
         ffmpeg: str | Path | None = None,
         ffprobe: str | Path | None = None,
+        extra_skill: str = "",
+        extra_skill_name: str = "",
     ) -> dict[str, Any]:
         """Generate one validated MV shot JSON with the vision-capable provider."""
         audio_path = str(payload.get("audioPath") or "").strip()
@@ -278,6 +280,8 @@ class PromptService:
                 duration_s=float(duration),
                 image=prepared.images[0],
                 image_name=Path(image_path).name,
+                extra_skill=extra_skill,
+                extra_skill_name=extra_skill_name,
             )
             timed = lyrics_have_timeline(lyrics)
             best = None
@@ -328,6 +332,11 @@ class PromptService:
             meta["attempts"] = attempts
             meta["shotCount"] = best.shot_count
             meta["warnings"] = best.warnings
+            meta["skill"] = {
+                "builtin": "h3-mv-spec-v2",
+                "extra": extra_skill_name if extra_skill.strip() else "",
+                "extraChars": len(extra_skill.strip()),
+            }
             referenced = [
                 key
                 for key, shot in best.storyboard.items()

@@ -1016,8 +1016,15 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
 | POST | `/api/mv/projects/{id}/stop` | 取消当前镜并停止后续提交；已完成镜头保留 |
 | POST | `/api/mv/projects/{id}/merge` | 重新拼接并替换完整音轨；要求所有镜头 `succeeded` |
 | POST | `/api/mv/projects/{id}/reset-render` | 清空分镜视频与成片、保留分镜 JSON，解锁参数 |
+| GET | `/api/mv/skills` | `{ skills }`：分镜规范清单，内置 `builtin:h3-mv-spec-v2` 恒排首位（`builtin: true`、`sizeBytes: 0`），其后是 `config/mvskills/*.md` 按更新时间倒序；列表不含正文 |
+| GET | `/api/mv/skills/{skill_id}` | `{ skill }`：含 `text` 正文；内置项的 `text` 为空串（内置正文由打包资源提供，不重复注入） |
+| POST | `/api/mv/skills` | `{ id?, title, description?, text }`：`id` 为空时新建（标题派生文件名，重名自动加 `-2`），带 `id` 时覆盖；正文上限 64 KiB。标题与说明写入同目录 `<id>.json` 旁车文件（正文的 H1 同步为最新标题），删除时一并清理 |
+| DELETE | `/api/mv/skills/{skill_id}` | 删除自定义规范；内置项返回 `MV_SKILL_BUILTIN_READONLY` |
+| POST | `/api/mv/skills/import` | `{ path }`：导入 `.md` / `.markdown` / `.txt`，取首个 Markdown 标题作为名称，UTF-8 读取 |
 
 分镜规则：
+
+- `/api/mv/storyboard` 可带 `skillId`：选中自定义规范时，其正文叠加在内置 `h3-mv-spec-v2` 之后、Ref2VA 参考与 JSON 契约之前（冲突以自定义为准，JSON 契约始终优先）；返回的 `meta.skill` 记录 `builtin` / `extra` / `extraChars`。
 
 - `duration < 14` 时生成 `floor(duration) + 1` 秒，`duration >= 14` 时按 15 秒；生成帧数吸附到
   `5 + 17k`，最终只保留 `ceil(duration * 24)` 帧并加上该时间段的原音频。

@@ -29,6 +29,7 @@ import type {
   MvProjectSummary,
   MvPromptValidation,
   MvShot,
+  MvSkillSummary,
   MvStoryboardShot,
 } from "../lib/types";
 import type { BadgeTone } from "../components/ui";
@@ -55,6 +56,7 @@ import {
   ModelDependencyWarning,
 } from "../components/models/ModelDependencyStatus";
 import { MvReadDialog } from "../components/mv/MvReadDialog";
+import { MvSkillDialog } from "../components/mv/MvSkillDialog";
 import { useMvStore } from "../stores/mv";
 import { toast } from "../stores/toasts";
 
@@ -161,6 +163,21 @@ export function MvPage({
   const [readOpen, setReadOpen] = useState(false);
   const [dependencyProfile, setDependencyProfile] = useState<MinimalProfile | null>(null);
   const [confirm, setConfirm] = useState<"reset" | "delete" | null>(null);
+  const [skills, setSkills] = useState<MvSkillSummary[]>([]);
+  const [skillDialogOpen, setSkillDialogOpen] = useState(false);
+
+  const refreshSkills = useCallback(async () => {
+    try {
+      const result = await api.mvSkills();
+      setSkills(result.skills);
+    } catch {
+      // The picker is optional; generation still works with the bundled guide.
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshSkills();
+  }, [refreshSkills]);
 
   // A project hash always wins over the restored step (`#/generate/mv` shows the
   // step kept in the store, e.g. the storyboard draft or the in-flight
@@ -749,6 +766,37 @@ export function MvPage({
               </Field>
 
               <Field
+                label="分镜规范"
+                hint="内置规范始终生效；选中自定义规范后叠加在其后，冲突时以自定义为准。"
+              >
+                <div className="row gap-2">
+                  <Select
+                    value={inputs.skillId || ""}
+                    onChange={(event) =>
+                      setInputs((current) => ({ ...current, skillId: event.target.value }))
+                    }
+                    style={{ flex: 1 }}
+                  >
+                    <option value="">仅使用内置规范（h3-mv-spec-v2）</option>
+                    {skills
+                      .filter((item) => !item.builtin)
+                      .map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.title}
+                        </option>
+                      ))}
+                  </Select>
+                  <Button
+                    variant="secondary"
+                    icon={<SlidersHorizontal size={14} />}
+                    onClick={() => setSkillDialogOpen(true)}
+                  >
+                    管理
+                  </Button>
+                </div>
+              </Field>
+
+              <Field
                 label="歌词（选填）"
                 hint="SRT 格式带时间轴的歌词文本。留空时按纯音乐/表演镜头处理，歌手出镜但不做口型同步。"
               >
@@ -1333,6 +1381,15 @@ export function MvPage({
           onOpenAssets={() => onNavigate("#/assets")}
         />
       )}
+
+      <MvSkillDialog
+        open={skillDialogOpen}
+        onOpenChange={setSkillDialogOpen}
+        skills={skills}
+        selectedId={inputs.skillId || ""}
+        onChanged={refreshSkills}
+        onSelect={(id) => setInputs((current) => ({ ...current, skillId: id }))}
+      />
 
       <ConfirmDialog
         open={confirm === "reset"}

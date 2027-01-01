@@ -1775,6 +1775,8 @@ export interface MvInputs {
   style: string;
   lyrics: string;
   durationS: number;
+  /** Selected MV storyboard spec; empty = bundled guide only. */
+  skillId?: string;
 }
 
 export interface MvSelfLift {
@@ -1884,6 +1886,27 @@ export interface MvStoryboardRequest {
   singerName: string;
   style: string;
   lyrics: string;
+  skillId?: string;
+}
+
+export interface MvSkillSummary {
+  id: string;
+  title: string;
+  description?: string;
+  builtin: boolean;
+  sizeBytes: number;
+  updatedAt: number;
+}
+
+export interface MvSkill extends MvSkillSummary {
+  text: string;
+}
+
+export interface MvSkillRequest {
+  id?: string | null;
+  title: string;
+  description?: string;
+  text: string;
 }
 
 export interface MvSingerImageInfo {

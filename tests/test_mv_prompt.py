@@ -233,7 +233,8 @@ def test_normalize_requires_singer_image_even_with_timed_lyrics() -> None:
     assert "Picture 1" in message
 
 
-def test_normalize_reports_title_names() -> None:
+def test_normalize_reports_title_names_as_warnings() -> None:
+    """A spec that forbids on-screen text must not fail generation."""
     data = {
         "shot_1": _shot(
             "00:00.000",
@@ -248,9 +249,12 @@ def test_normalize_reports_title_names() -> None:
         song_name="测试歌名",
         singer_name="网络歌手",
     )
-    codes = {item["code"] for item in result.defects}
+    codes = {item["code"] for item in result.warnings}
     assert "MV_TITLE_NAME_MISSING" in codes
     assert "MV_SINGER_NAME_MISSING" in codes
+    defect_codes = {item["code"] for item in result.defects}
+    assert "MV_TITLE_NAME_MISSING" not in defect_codes
+    assert "MV_SINGER_NAME_MISSING" not in defect_codes
 
 
 def test_normalize_reports_overlap_and_tail() -> None:
@@ -356,17 +360,18 @@ def test_validate_shot_prompt_reports_sections_and_audio() -> None:
     assert warnings == []
 
 
-def test_validate_shot_prompt_requires_first_shot_title() -> None:
-    issues, _warnings = mv_prompt.validate_shot_prompt(
+def test_validate_shot_prompt_warns_first_shot_title() -> None:
+    issues, warnings = mv_prompt.validate_shot_prompt(
         _prompt(title=False),
         shot_index=1,
         song_name="测试歌名",
         singer_name="网络歌手",
         lyrics_timeline=True,
     )
-    codes = {item["code"] for item in issues}
+    codes = {item["code"] for item in warnings}
     assert "MV_TITLE_NAME_MISSING" in codes
     assert "MV_SINGER_NAME_MISSING" in codes
+    assert not {item["code"] for item in issues} & {"MV_TITLE_NAME_MISSING", "MV_SINGER_NAME_MISSING"}
 
 
 def test_validate_shot_prompt_rejects_empty() -> None:

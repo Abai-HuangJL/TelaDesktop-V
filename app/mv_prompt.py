@@ -283,6 +283,8 @@ def build_mv_messages(
     duration_s: float,
     image: dict[str, Any],
     image_name: str = "",
+    extra_skill: str = "",
+    extra_skill_name: str = "",
 ) -> list[dict[str, Any]]:
     """Build the vision chat messages for one MV storyboard generation."""
     song = str(song_name or "").strip()
@@ -311,9 +313,16 @@ def build_mv_messages(
         "of experience. Follow the bundled skill guide and the MiniMax H3 Ref2VA "
         "prompt guide below, then obey the JSON contract at the very end.",
         load_mv_skill(),
-        load_skill("Ref2VA"),
-        _JSON_CONTRACT,
     ]
+    extra = str(extra_skill or "").strip()
+    if extra:
+        label = str(extra_skill_name or "").strip() or "自定义分镜规范"
+        system_parts.append(
+            "The user added the following house rules for this project. They refine "
+            f"the guide above ({label}); where they conflict, the house rules win. "
+            "They never override the JSON contract.\n\n" + extra
+        )
+    system_parts.extend([load_skill("Ref2VA"), _JSON_CONTRACT])
     if not timed:
         system_parts.append(_EMPTY_LYRICS_OVERRIDE)
 
@@ -344,8 +353,9 @@ def build_mv_messages(
         "所有分镜都不引用会导致成片完全不携带歌手参考图。"
     )
     user_lines.append(
-        "画面文字要求：第一个分镜必须包含歌名与歌手名的展示动效；两个名称逐字使用原文，"
-        "放在英文双引号内。"
+        "画面文字要求：内置规范要求首镜展示歌名与歌手名的标题动效，两个名称逐字使用原文并放在"
+        "英文双引号内；若用户自定义规范对画面文字另有规定（例如片头与全片不出现任何文字），"
+        "以自定义规范为准。"
     )
     if image_name:
         user_lines.append(f"参考图文件：{image_name}")
@@ -682,18 +692,23 @@ def normalize_mv_storyboard(
 
     first = result.storyboard.get("shot_1")
     if first and first.get("prompt"):
+        # Advisory only: the bundled guide asks for a title animation in shot 1,
+        # but a user spec may forbid any on-screen text. Either is legitimate, so
+        # a missing name must not block generation.
         if song_name and not _contains_text(first["prompt"], song_name):
             _add(
-                result.defects,
+                result.warnings,
                 "MV_TITLE_NAME_MISSING",
-                "首镜 prompt 缺少歌名",
+                "首镜 prompt 未出现歌名；内置规范要求首镜标题动效，"
+                "自定义规范禁止画面文字时可按规范忽略",
                 "shot_1.prompt",
             )
         if singer_name and not _contains_text(first["prompt"], singer_name):
             _add(
-                result.defects,
+                result.warnings,
                 "MV_SINGER_NAME_MISSING",
-                "首镜 prompt 缺少歌手名",
+                "首镜 prompt 未出现歌手名；内置规范要求首镜标题动效，"
+                "自定义规范禁止画面文字时可按规范忽略",
                 "shot_1.prompt",
             )
     return result
@@ -761,9 +776,19 @@ def validate_shot_prompt(
         )
     if int(shot_index) == 1:
         if song_name and not _contains_text(text, song_name):
-            _add(defects, "MV_TITLE_NAME_MISSING", "首镜提示词缺少歌名", field_name)
+            _add(
+                warnings,
+                "MV_TITLE_NAME_MISSING",
+                "首镜提示词未出现歌名；自定义规范禁止画面文字时可忽略",
+                field_name,
+            )
         if singer_name and not _contains_text(text, singer_name):
-            _add(defects, "MV_SINGER_NAME_MISSING", "首镜提示词缺少歌手名", field_name)
+            _add(
+                warnings,
+                "MV_SINGER_NAME_MISSING",
+                "首镜提示词未出现歌手名；自定义规范禁止画面文字时可忽略",
+                field_name,
+            )
     return defects, warnings
 
 
